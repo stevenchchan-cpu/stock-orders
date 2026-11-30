@@ -135,33 +135,31 @@
   .q-chiprow { display:flex; gap:6px; flex-basis:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; scrollbar-width:none; }
   .q-chiprow::-webkit-scrollbar { display:none; }
   .q-chiprow > * { flex-shrink:0; }
-  .q-group { background:var(--card); border:1px solid var(--border); border-radius:10px; overflow:hidden; }
-  .q-card { padding:4px 8px; }
-  .q-card + .q-card { border-top:1px solid var(--border); }
+  .q-card { padding:8px 10px; border-radius:12px; }
+  .card.q-card + .card.q-card { margin-top:4px; }
   .q-card.q-dragging { background:var(--tint); box-shadow:0 2px 10px rgba(0,0,0,.18); position:relative; z-index:2; }
-  .q-glabel { font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.03em; color:var(--muted); margin:8px 4px 3px; }
+  .q-glabel { font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.03em; color:var(--muted); margin:12px 4px 6px; }
   .q-handle { touch-action:none; padding:4px 6px; color:var(--muted); font-size:16px; line-height:1; cursor:grab; flex-shrink:0; }
   .q-mv { width:28px; height:26px; border:1px solid var(--border); border-radius:6px; background:#fff; color:var(--forest); font-size:13px; font-weight:700; flex-shrink:0; }
   .q-mv:disabled { opacity:.3; }
-  .q-tick { width:18px; height:18px; border-radius:5px; border:1.5px solid #C9C2B2; background:#fff; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+  .q-tick { width:22px; height:22px; border-radius:6px; border:1.5px solid #C9C2B2; background:#fff; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
   .q-tick.on { background:var(--forest); border-color:var(--forest); }
   .q-main { text-align:left; min-width:0; display:block; padding:0; }
   .q-off .q-main { opacity:.45; }
-  .q-name { font-size:13px; font-weight:600; color:var(--ink); }
-  .q-price { font-family:'JetBrains Mono',monospace; font-weight:700; font-size:13px; color:var(--forest); white-space:nowrap; }
-  .q-price small { font-family:'Inter',sans-serif; font-weight:500; font-size:10px; color:var(--muted); }
-  .q-sub { display:flex; gap:6px; align-items:center; font-size:10.5px; line-height:1.3; color:var(--muted); margin-top:0; white-space:nowrap; overflow:hidden; }
+  .q-name { font-size:15px; font-weight:600; color:var(--ink); }
+  .q-price { font-family:'JetBrains Mono',monospace; font-weight:700; font-size:15px; color:var(--forest); white-space:nowrap; }
+  .q-price small { font-family:'Inter',sans-serif; font-weight:500; font-size:11px; color:var(--muted); }
+  .q-sub { display:flex; gap:8px; align-items:center; font-size:12px; color:var(--muted); margin-top:2px; white-space:nowrap; overflow:hidden; }
   .q-mono { font-family:'JetBrains Mono',monospace; }
   .q-up { color:var(--red-text); font-weight:600; }
   .q-down { color:#2E7D5B; font-weight:600; }
-  .q-mg { background:var(--green); color:var(--forest); border-radius:999px; padding:0 5px; font-weight:600; }
+  .q-mg { background:var(--green); color:var(--forest); border-radius:999px; padding:0 6px; font-weight:600; }
   .q-mg.neg { background:var(--red-bg); color:var(--red-text); }
   .q-link { color:var(--forest); font-weight:600; }
   .q-rent { color:var(--amber-strong); font-weight:600; }
-  .q-warn { background:var(--amber-bg); color:var(--amber-text); border-radius:999px; padding:0 5px; font-weight:600; }
-  .q-cuts { font-size:10px; line-height:1.25; color:var(--muted); margin-top:0; letter-spacing:-.01em; }
-  .q-cuts span { white-space:nowrap; margin-right:6px; }
-  .q-cuts b { color:var(--forest); font-weight:600; font-variant-numeric:tabular-nums; }
+  .q-warn { background:var(--amber-bg); color:var(--amber-text); border-radius:999px; padding:0 6px; font-weight:600; }
+  .q-cuts { font-size:12px; color:var(--ink); margin-top:2px; }
+  .q-cuts b { color:var(--forest); }
   .q-setup { background:var(--amber-bg); color:var(--amber-text); border-radius:10px; padding:6px 10px; font-size:12px; margin-bottom:6px; }
   .q-selall { display:flex; align-items:center; gap:8px; background:#fff; border:1px solid var(--border); border-radius:999px; padding:6px 12px 6px 8px; font-size:13px; font-weight:600; color:var(--forest); }
   .q-genbtn { display:flex; align-items:center; gap:6px; background:var(--cream); color:var(--forest); border-radius:999px; padding:7px 13px; font-size:13px; font-weight:700; white-space:nowrap; font-variant-numeric:tabular-nums; }
@@ -4226,7 +4224,7 @@ function renderQuoteCount() {
 function renderQuoteReorderCard(l, i, n) {
   const info = qLineInfo(l);
   return `
-    <div class="q-card ${l.selected ? '' : 'q-off'}" data-q-row="${l.id}">
+    <div class="card q-card ${l.selected ? '' : 'q-off'}" data-q-row="${l.id}">
       <div class="row" style="gap:6px;align-items:center;">
         <span class="q-handle" data-q-drag aria-label="Drag">≡</span>
         <span class="flex1 q-name truncate" style="${l.selected ? '' : 'opacity:.45;'}">${escapeHtml(l.name || '(no name)')}</span>
@@ -4250,18 +4248,18 @@ function renderQuoteCard(l) {
     : ri.noBurn ? '<span class="faint">no burn rate</span>' : '';
   // Cut price is an add-on; show the total the client will see.
   const cuts = info.price == null ? '' : (l.cuts || []).filter((c) => qCut(c.cutId) && Number(c.price) > 0)
-    .map((c) => `<span>${escapeHtml(qCut(c.cutId).name)} <b>${qMoney(info.price + Number(c.price))}</b></span>`).join('');
+    .map((c) => `${escapeHtml(qCut(c.cutId).name)} <b class="q-mono">${qMoney(info.price + Number(c.price))}</b>`).join(' · ');
   return `
-    <div class="q-card ${l.selected ? '' : 'q-off'}">
-      <div class="row" style="gap:8px;align-items:flex-start;">
-        <button data-q-tick="${l.id}" class="q-tick ${l.selected ? 'on' : ''}" aria-label="Tick">${l.selected ? icon('check', 11, '#fff') : ''}</button>
+    <div class="card q-card ${l.selected ? '' : 'q-off'}">
+      <div class="row" style="gap:10px;align-items:flex-start;">
+        <button data-q-tick="${l.id}" class="q-tick ${l.selected ? 'on' : ''}" aria-label="Tick">${l.selected ? icon('check', 13, '#fff') : ''}</button>
         <button data-q-edit="${l.id}" class="flex1 q-main">
           <div class="row-between" style="gap:8px;">
             <span class="q-name truncate">${escapeHtml(l.name || '(no name)')}</span>
             <span class="q-price">${info.price != null ? '$' + qMoney(info.price) : '—'}<small>${l.unit ? '/' + escapeHtml(l.unit) : ''}</small></span>
           </div>
           <div class="q-sub">${cost}${rent}${arrow}${mg}${link}${needs ? '<span class="q-warn">Class + unit</span>' : ''}</div>
-          ${cuts ? `<div class="q-cuts">${cuts}</div>` : ''}
+          ${cuts ? `<div class="q-cuts"><span class="faint">↳</span> ${cuts}</div>` : ''}
         </button>
       </div>
     </div>`;
@@ -4280,7 +4278,7 @@ function renderQuoteTab() {
   const ro = state.quoteReorder;
   const body = groups.filter((g) => g.lines.length).map((g) => `
       <div class="q-glabel">${escapeHtml(g.title)} <span class="faint" style="font-weight:500;">${g.lines.length}</span></div>
-      <div class="q-group" data-q-group="${g.key}">${ro ? g.lines.map((l, i) => renderQuoteReorderCard(l, i, g.lines.length)).join('') : g.lines.map(renderQuoteCard).join('')}</div>`).join('');
+      <div data-q-group="${g.key}">${ro ? g.lines.map((l, i) => renderQuoteReorderCard(l, i, g.lines.length)).join('') : g.lines.map(renderQuoteCard).join('')}</div>`).join('');
   return `
     ${state.quoteSetupHidden ? '' : `
       <div class="row-between q-setup">
@@ -4795,15 +4793,17 @@ function qPdfData(lang) {
   });
   return { sections, skipped };
 }
-const Q_PDF = { W: 1754, H: 1240, M: 60, rowH: 34, titleH: 42, headH: 32, top: 196, bottom: 1240 - 100, blockGap: 26 };
+const Q_PDF = { W: 1754, H: 1240, M: 60, rowH: 34, cutH: 25, titleH: 42, headH: 32, top: 196, bottom: 1240 - 100, blockGap: 26 };
 const Q_FONT = '-apple-system, "PingFang TC", "Heiti TC", "Noto Sans CJK TC", "Microsoft JhengHei", sans-serif';
 // Split a section's groups into 3 side-by-side columns, top to bottom, never
 // splitting a line from its cuts.
+// Height of one line + its cuts (cut rows are shorter than item rows).
+function qGroupH(g) { return g.reduce((h, r) => h + (r.cut ? Q_PDF.cutH : Q_PDF.rowH), 0); }
 function qSplitCols(groups) {
   // Best split into 3 runs (kept in order) so the tallest column is as short
   // as possible; on ties, fill the left columns first.
   const pre = [0];
-  groups.forEach((g) => pre.push(pre[pre.length - 1] + g.length));
+  groups.forEach((g) => pre.push(pre[pre.length - 1] + qGroupH(g)));
   const n = groups.length, sum = (a, b) => pre[b] - pre[a];
   let best = null;
   for (let i = 0; i <= n; i++) {
@@ -4815,26 +4815,26 @@ function qSplitCols(groups) {
   }
   return [groups.slice(0, best.i), groups.slice(best.i, best.j), groups.slice(best.j)];
 }
-function qColRows(col) { return col.reduce((n, g) => n + g.length, 0); }
+function qColH(col) { return col.reduce((n, g) => n + qGroupH(g), 0); }
 // Lay sections out as tables down the page. A table that doesn't fit in the
 // space left starts on the next page; one too big for a whole page is split.
 function qLayoutBlocks(sections, lang) {
-  const { rowH, titleH, headH, top, bottom, blockGap } = Q_PDF;
+  const { titleH, headH, top, bottom, blockGap } = Q_PDF;
   const cont = lang === 'en' ? ' (cont.)' : ' (續)';
-  const pageRows = Math.floor((bottom - top - titleH - headH) / rowH);
+  const pageH = bottom - top - titleH - headH; // table body height that fits on one page
   const pages = [[]];
   let y = top;
   const place = (block) => {
-    const h = titleH + headH + block.rows * rowH;
+    const h = titleH + headH + block.h;
     if (y > top && y + h > bottom) { pages.push([]); y = top; }
     pages[pages.length - 1].push({ ...block, y });
     y += h + blockGap;
   };
   sections.forEach((s) => {
     const cols = qSplitCols(s.groups);
-    const rows = Math.max(...cols.map(qColRows));
-    if (rows <= pageRows) { place({ title: s.title, cols, rows }); return; }
-    // Too tall for one page: cut into page-sized chunks (3 columns × pageRows).
+    const h = Math.max(...cols.map(qColH));
+    if (h <= pageH) { place({ title: s.title, cols, h }); return; }
+    // Too tall for one page: cut into page-sized chunks (3 columns × pageH).
     let chunk = [], used = [0, 0, 0], ci = 0, first = true;
     const flush = () => {
       let c = chunk; chunk = []; used = [0, 0, 0]; ci = 0;
@@ -4842,14 +4842,14 @@ function qLayoutBlocks(sections, lang) {
       // Spread this page's share evenly over the 3 columns (keep the packed
       // version only if spreading would overflow a column).
       const even = qSplitCols(c.flat());
-      if (Math.max(...even.map(qColRows)) <= pageRows) c = even;
-      place({ title: first ? s.title : s.title + cont, cols: c, rows: Math.max(...c.map(qColRows)) });
+      if (Math.max(...even.map(qColH)) <= pageH) c = even;
+      place({ title: first ? s.title : s.title + cont, cols: c, h: Math.max(...c.map(qColH)) });
       first = false;
     };
     chunk = [[], [], []];
     s.groups.forEach((g) => {
-      if (used[ci] + g.length > pageRows) { ci++; if (ci > 2) { flush(); chunk = [[], [], []]; } }
-      chunk[ci].push(g); used[ci] += g.length;
+      if (used[ci] + qGroupH(g) > pageH) { ci++; if (ci > 2) { flush(); chunk = [[], [], []]; } }
+      chunk[ci].push(g); used[ci] += qGroupH(g);
     });
     flush();
   });
@@ -4872,7 +4872,7 @@ async function buildQuotePages(lang) {
   const logo = await qLoadImage(co.logo);
   const d = new Date();
   const dateStr = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
-  const { W, H, M, rowH, titleH, headH } = Q_PDF;
+  const { W, H, M, rowH, cutH, titleH, headH } = Q_PDF;
   const gap = 28;
   const colW = (W - 2 * M - 2 * gap) / 3;
   const out = pages.map((blocks, pi) => {
@@ -4916,18 +4916,19 @@ async function buildQuotePages(lang) {
         col.forEach((g) => {
           g.forEach((r) => {
             const ind = r.cut ? 26 : 0;
+            const rh = r.cut ? cutH : rowH, mid = ry + rh / 2 - (r.cut ? 2 : 0); // cuts sit snug under their item
             x.fillStyle = r.cut ? '#444' : '#111';
-            x.font = `${r.cut ? 400 : 500} ${r.cut ? 20 : 22}px ${Q_FONT}`; x.textAlign = 'left';
-            x.fillText(qFit(x, (r.cut ? '└ ' : '') + r.name, priceR - cx - 100 - ind), cx + 8 + ind, ry + rowH / 2);
-            x.font = `600 ${r.cut ? 20 : 22}px ${Q_FONT}`; x.textAlign = 'right'; x.fillText('$' + r.price, priceR, ry + rowH / 2);
-            x.font = `400 20px ${Q_FONT}`; x.textAlign = 'left'; x.fillStyle = '#444'; x.fillText(r.unit, unitL, ry + rowH / 2);
-            ry += rowH;
+            x.font = `${r.cut ? 400 : 500} ${r.cut ? 18 : 22}px ${Q_FONT}`; x.textAlign = 'left';
+            x.fillText(qFit(x, (r.cut ? '└ ' : '') + r.name, priceR - cx - 100 - ind), cx + 8 + ind, mid);
+            x.font = `600 ${r.cut ? 18 : 22}px ${Q_FONT}`; x.textAlign = 'right'; x.fillText('$' + r.price, priceR, mid);
+            x.font = `400 ${r.cut ? 17 : 20}px ${Q_FONT}`; x.textAlign = 'left'; x.fillStyle = '#444'; x.fillText(r.unit, unitL, mid);
+            ry += rh;
           });
           x.fillStyle = '#CFCFCF'; x.fillRect(cx, ry - 1, colW, 1.2); // one box per line + its cuts
         });
         // table outline down to the block's full height, so the 3 columns line up
         x.strokeStyle = '#999'; x.lineWidth = 1.5;
-        x.strokeRect(cx + 0.5, y + 0.5, colW - 1, headH + b.rows * rowH - 1);
+        x.strokeRect(cx + 0.5, y + 0.5, colW - 1, headH + b.h - 1);
       });
     });
     // footer
