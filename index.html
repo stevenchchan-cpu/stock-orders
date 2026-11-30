@@ -159,8 +159,9 @@
   .q-link { color:var(--forest); font-weight:600; }
   .q-rent { color:var(--amber-strong); font-weight:600; }
   .q-warn { background:var(--amber-bg); color:var(--amber-text); border-radius:999px; padding:0 5px; font-weight:600; }
-  .q-cuts { font-size:10.5px; line-height:1.3; color:var(--ink); margin-top:0; }
-  .q-cuts b { color:var(--forest); }
+  .q-cuts { font-size:10px; line-height:1.25; color:var(--muted); margin-top:0; letter-spacing:-.01em; }
+  .q-cuts span { white-space:nowrap; margin-right:6px; }
+  .q-cuts b { color:var(--forest); font-weight:600; font-variant-numeric:tabular-nums; }
   .q-setup { background:var(--amber-bg); color:var(--amber-text); border-radius:10px; padding:6px 10px; font-size:12px; margin-bottom:6px; }
   .q-selall { display:flex; align-items:center; gap:8px; background:#fff; border:1px solid var(--border); border-radius:999px; padding:6px 12px 6px 8px; font-size:13px; font-weight:600; color:var(--forest); }
   .q-genbtn { display:flex; align-items:center; gap:6px; background:var(--cream); color:var(--forest); border-radius:999px; padding:7px 13px; font-size:13px; font-weight:700; white-space:nowrap; font-variant-numeric:tabular-nums; }
@@ -4249,7 +4250,7 @@ function renderQuoteCard(l) {
     : ri.noBurn ? '<span class="faint">no burn rate</span>' : '';
   // Cut price is an add-on; show the total the client will see.
   const cuts = info.price == null ? '' : (l.cuts || []).filter((c) => qCut(c.cutId) && Number(c.price) > 0)
-    .map((c) => `${escapeHtml(qCut(c.cutId).name)} <b class="q-mono">${qMoney(info.price + Number(c.price))}</b>`).join(' · ');
+    .map((c) => `<span>${escapeHtml(qCut(c.cutId).name)} <b>${qMoney(info.price + Number(c.price))}</b></span>`).join('');
   return `
     <div class="q-card ${l.selected ? '' : 'q-off'}">
       <div class="row" style="gap:8px;align-items:flex-start;">
@@ -4260,7 +4261,7 @@ function renderQuoteCard(l) {
             <span class="q-price">${info.price != null ? '$' + qMoney(info.price) : '—'}<small>${l.unit ? '/' + escapeHtml(l.unit) : ''}</small></span>
           </div>
           <div class="q-sub">${cost}${rent}${arrow}${mg}${link}${needs ? '<span class="q-warn">Class + unit</span>' : ''}</div>
-          ${cuts ? `<div class="q-cuts"><span class="faint">↳</span> ${cuts}</div>` : ''}
+          ${cuts ? `<div class="q-cuts">${cuts}</div>` : ''}
         </button>
       </div>
     </div>`;
