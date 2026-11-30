@@ -135,25 +135,31 @@
   .q-chiprow { display:flex; gap:6px; flex-basis:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; scrollbar-width:none; }
   .q-chiprow::-webkit-scrollbar { display:none; }
   .q-chiprow > * { flex-shrink:0; }
-  .q-card { padding:8px 10px; border-radius:12px; }
-  .card.q-card + .card.q-card { margin-top:4px; }
-  .q-tick { width:22px; height:22px; border-radius:6px; border:1.5px solid #C9C2B2; background:#fff; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+  .q-group { background:var(--card); border:1px solid var(--border); border-radius:10px; overflow:hidden; }
+  .q-card { padding:4px 8px; }
+  .q-card + .q-card { border-top:1px solid var(--border); }
+  .q-card.q-dragging { background:var(--tint); box-shadow:0 2px 10px rgba(0,0,0,.18); position:relative; z-index:2; }
+  .q-glabel { font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.03em; color:var(--muted); margin:8px 4px 3px; }
+  .q-handle { touch-action:none; padding:4px 6px; color:var(--muted); font-size:16px; line-height:1; cursor:grab; flex-shrink:0; }
+  .q-mv { width:28px; height:26px; border:1px solid var(--border); border-radius:6px; background:#fff; color:var(--forest); font-size:13px; font-weight:700; flex-shrink:0; }
+  .q-mv:disabled { opacity:.3; }
+  .q-tick { width:18px; height:18px; border-radius:5px; border:1.5px solid #C9C2B2; background:#fff; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
   .q-tick.on { background:var(--forest); border-color:var(--forest); }
   .q-main { text-align:left; min-width:0; display:block; padding:0; }
   .q-off .q-main { opacity:.45; }
-  .q-name { font-size:15px; font-weight:600; color:var(--ink); }
-  .q-price { font-family:'JetBrains Mono',monospace; font-weight:700; font-size:15px; color:var(--forest); white-space:nowrap; }
-  .q-price small { font-family:'Inter',sans-serif; font-weight:500; font-size:11px; color:var(--muted); }
-  .q-sub { display:flex; gap:8px; align-items:center; font-size:12px; color:var(--muted); margin-top:2px; white-space:nowrap; overflow:hidden; }
+  .q-name { font-size:13px; font-weight:600; color:var(--ink); }
+  .q-price { font-family:'JetBrains Mono',monospace; font-weight:700; font-size:13px; color:var(--forest); white-space:nowrap; }
+  .q-price small { font-family:'Inter',sans-serif; font-weight:500; font-size:10px; color:var(--muted); }
+  .q-sub { display:flex; gap:6px; align-items:center; font-size:10.5px; line-height:1.3; color:var(--muted); margin-top:0; white-space:nowrap; overflow:hidden; }
   .q-mono { font-family:'JetBrains Mono',monospace; }
   .q-up { color:var(--red-text); font-weight:600; }
   .q-down { color:#2E7D5B; font-weight:600; }
-  .q-mg { background:var(--green); color:var(--forest); border-radius:999px; padding:0 6px; font-weight:600; }
+  .q-mg { background:var(--green); color:var(--forest); border-radius:999px; padding:0 5px; font-weight:600; }
   .q-mg.neg { background:var(--red-bg); color:var(--red-text); }
   .q-link { color:var(--forest); font-weight:600; }
   .q-rent { color:var(--amber-strong); font-weight:600; }
-  .q-warn { background:var(--amber-bg); color:var(--amber-text); border-radius:999px; padding:0 6px; font-weight:600; }
-  .q-cuts { font-size:12px; color:var(--ink); margin-top:2px; }
+  .q-warn { background:var(--amber-bg); color:var(--amber-text); border-radius:999px; padding:0 5px; font-weight:600; }
+  .q-cuts { font-size:10.5px; line-height:1.3; color:var(--ink); margin-top:0; }
   .q-cuts b { color:var(--forest); }
   .q-setup { background:var(--amber-bg); color:var(--amber-text); border-radius:10px; padding:6px 10px; font-size:12px; margin-bottom:6px; }
   .q-selall { display:flex; align-items:center; gap:8px; background:#fff; border:1px solid var(--border); border-radius:999px; padding:6px 12px 6px 8px; font-size:13px; font-weight:600; color:var(--forest); }
@@ -434,6 +440,7 @@ const state = {
   quoteSearch: '',
   quoteFilter: 'all',        // all | unselected | unclassed | up | down
   quoteCatFilter: '',        // '' | category id | '_none'
+  quoteReorder: false,       // Quote tab: reorder mode (drag / ↑↓), not saved
   showCompany: false,
   showQuoteCats: false,
   showQuoteCuts: false,
@@ -4138,16 +4145,45 @@ function qItemOrder(line) {
   (line.itemIds || []).forEach((id) => { const i = state.items.findIndex((x) => x.id === id); if (i >= 0 && i < best) best = i; });
   return best;
 }
-function qSortedLines(lines) {
-  return [...lines].sort((a, b) => qItemOrder(a) - qItemOrder(b));
+// Order: the position set in Reorder mode (l.pos); lines never reordered
+// follow the stock-list order after them; manual lines go last.
+function qLinePos(l) {
+  if (Number.isFinite(l.pos)) return l.pos;
+  const o = qItemOrder(l);
+  return Number.isFinite(o) ? 1e6 + o : 2e6;
 }
+function qSortedLines(lines) {
+  return [...lines].sort((a, b) => qLinePos(a) - qLinePos(b) || qItemOrder(a) - qItemOrder(b) || 0);
+}
+// Give every line a fixed position (keeping today's order) before moving any.
+function qEnsurePos() {
+  if (state.quoteLines.every((l) => Number.isFinite(l.pos))) return;
+  const order = qSortedLines(state.quoteLines).map((l) => l.id);
+  const posOf = new Map(order.map((id, i) => [id, i]));
+  updateQuoteLines(state.quoteLines.map((l) => ({ ...l, pos: posOf.get(l.id) })));
+}
+// ids = some lines (one class) in their new order: they swap their positions
+// among themselves, so lines hidden by a filter keep their places.
+function qApplyOrder(ids) {
+  qEnsurePos();
+  const slots = ids.map((id) => state.quoteLines.find((l) => l.id === id).pos).sort((a, b) => a - b);
+  const newPos = new Map(ids.map((id, i) => [id, slots[i]]));
+  updateQuoteLines(state.quoteLines.map((l) => (newPos.has(l.id) ? { ...l, pos: newPos.get(l.id) } : l)));
+}
+// A line whose stock items are all inactive is hidden (kept, so it comes
+// back with its margin etc. if the item is made active again).
+function qLineActive(l) {
+  if (l.manual || !(l.itemIds || []).length) return true;
+  return l.itemIds.some((id) => { const it = state.items.find((i) => i.id === id); return it && !it.inactive; });
+}
+function qActiveLines() { return state.quoteLines.filter(qLineActive); }
 function qLineSearchText(line) {
   const codes = (line.itemIds || []).map((id) => { const it = state.items.find((i) => i.id === id); return it ? `${it.name} ${it.itemCode || ''}` : ''; }).join(' ');
   return `${line.name || ''} ${line.nameEn || ''} ${codes}`.toLowerCase();
 }
 function qVisibleLines() {
   const q = (state.quoteSearch || '').trim().toLowerCase();
-  return state.quoteLines.filter((l) => {
+  return qActiveLines().filter((l) => {
     if (q && !qLineSearchText(l).includes(q)) return false;
     const f = state.quoteFilter;
     if (f === 'unselected' && l.selected) return false;
@@ -4168,6 +4204,7 @@ function renderQuoteToolbar() {
   return `
     <input type="search" id="quoteSearch" placeholder="Search name or code…" value="${escapeHtml(state.quoteSearch)}" style="flex-basis:100%;">
     <div class="q-chiprow">
+    ${chip(state.quoteReorder, state.quoteReorder ? '✓ Done' : '⇅ Reorder', 'data-q-reorder')}
     ${chip(f === 'all', 'All', 'data-q-filter="all"')}
     ${chip(f === 'unselected', 'Unselected', 'data-q-filter="unselected"')}
     ${chip(f === 'unclassed', 'Unclassed', 'data-q-filter="unclassed"')}
@@ -4179,10 +4216,24 @@ function renderQuoteToolbar() {
     </div>`;
 }
 function renderQuoteCount() {
-  const total = state.quoteLines.length;
-  const sel = state.quoteLines.filter((l) => l.selected).length;
+  const act = qActiveLines();
+  const total = act.length;
+  const sel = act.filter((l) => l.selected).length;
   const rentOn = !!state.quoteRent;
   return `<div class="row" style="gap:6px;align-items:center;"><button data-q-rent class="q-rentbtn ${rentOn ? 'on' : ''}" aria-pressed="${rentOn}">+Rent</button><button data-q-generate class="q-genbtn" ${sel === 0 ? 'disabled' : ''}>${icon('fileText', 14, 'var(--forest)')}Quote ${sel} / ${total}</button></div>`;
+}
+function renderQuoteReorderCard(l, i, n) {
+  const info = qLineInfo(l);
+  return `
+    <div class="q-card ${l.selected ? '' : 'q-off'}" data-q-row="${l.id}">
+      <div class="row" style="gap:6px;align-items:center;">
+        <span class="q-handle" data-q-drag aria-label="Drag">≡</span>
+        <span class="flex1 q-name truncate" style="${l.selected ? '' : 'opacity:.45;'}">${escapeHtml(l.name || '(no name)')}</span>
+        <span class="q-price">${info.price != null ? '$' + qMoney(info.price) : '—'}</span>
+        <button class="q-mv" data-q-move="${l.id}:-1" ${i === 0 ? 'disabled' : ''} aria-label="Up">↑</button>
+        <button class="q-mv" data-q-move="${l.id}:1" ${i === n - 1 ? 'disabled' : ''} aria-label="Down">↓</button>
+      </div>
+    </div>`;
 }
 function renderQuoteCard(l) {
   const info = qLineInfo(l);
@@ -4200,9 +4251,9 @@ function renderQuoteCard(l) {
   const cuts = info.price == null ? '' : (l.cuts || []).filter((c) => qCut(c.cutId) && Number(c.price) > 0)
     .map((c) => `${escapeHtml(qCut(c.cutId).name)} <b class="q-mono">${qMoney(info.price + Number(c.price))}</b>`).join(' · ');
   return `
-    <div class="card q-card ${l.selected ? '' : 'q-off'}">
-      <div class="row" style="gap:10px;align-items:flex-start;">
-        <button data-q-tick="${l.id}" class="q-tick ${l.selected ? 'on' : ''}" aria-label="Tick">${l.selected ? icon('check', 13, '#fff') : ''}</button>
+    <div class="q-card ${l.selected ? '' : 'q-off'}">
+      <div class="row" style="gap:8px;align-items:flex-start;">
+        <button data-q-tick="${l.id}" class="q-tick ${l.selected ? 'on' : ''}" aria-label="Tick">${l.selected ? icon('check', 11, '#fff') : ''}</button>
         <button data-q-edit="${l.id}" class="flex1 q-main">
           <div class="row-between" style="gap:8px;">
             <span class="q-name truncate">${escapeHtml(l.name || '(no name)')}</span>
@@ -4220,29 +4271,31 @@ function renderQuoteTab() {
   syncQuoteLines();
   const visible = qVisibleLines();
   const cats = state.quoteCats || [];
-  const groups = cats.map((c) => ({ title: c.name, lines: qSortedLines(visible.filter((l) => l.catId === c.id)) }));
-  const unclassed = { title: '未分類', lines: qSortedLines(visible.filter((l) => !qCat(l.catId))), unclassed: true };
+  const groups = cats.map((c) => ({ key: c.id, title: c.name, lines: qSortedLines(visible.filter((l) => l.catId === c.id)) }));
+  const unclassed = { key: '_none', title: '未分類', lines: qSortedLines(visible.filter((l) => !qCat(l.catId))), unclassed: true };
   if (state.quoteSetupHidden) groups.push(unclassed); else groups.unshift(unclassed);
-  const unclassedCount = state.quoteLines.filter((l) => !qCat(l.catId)).length;
+  const unclassedCount = qActiveLines().filter((l) => !qCat(l.catId)).length;
   const allSel = visible.length > 0 && visible.every((l) => l.selected);
+  const ro = state.quoteReorder;
   const body = groups.filter((g) => g.lines.length).map((g) => `
-      <div class="section-label" style="margin:12px 4px 6px;">${escapeHtml(g.title)} <span class="faint" style="font-weight:500;">${g.lines.length}</span></div>
-      ${g.lines.map(renderQuoteCard).join('')}`).join('');
+      <div class="q-glabel">${escapeHtml(g.title)} <span class="faint" style="font-weight:500;">${g.lines.length}</span></div>
+      <div class="q-group" data-q-group="${g.key}">${ro ? g.lines.map((l, i) => renderQuoteReorderCard(l, i, g.lines.length)).join('') : g.lines.map(renderQuoteCard).join('')}</div>`).join('');
   return `
     ${state.quoteSetupHidden ? '' : `
       <div class="row-between q-setup">
         <span>Setup: unclassed first · <b>${unclassedCount} unclassed</b></span>
         <button data-q-hide-setup aria-label="Hide">${icon('x', 14, 'var(--amber-text)')}</button>
       </div>`}
-    <div class="row-between" style="margin:4px 0 2px;">
+    ${ro ? `<div class="q-setup" style="background:var(--tint);color:var(--forest);">Drag ≡ or tap ↑↓ to move a line within its class. This is the PDF order. Tap ✓ Done when finished.</div>` : ''}
+    <div class="row-between" style="margin:4px 0 2px;${ro ? 'display:none;' : ''}">
       <button data-q-select-all class="q-selall">
         <span class="q-tick ${allSel ? 'on' : ''}" style="width:18px;height:18px;">${allSel ? icon('check', 11, '#fff') : ''}</span>
         ${allSel ? 'Unselect all' : 'Select all'}
       </button>
-      <span class="text-xs faint">${visible.length === state.quoteLines.length ? 'All lines shown' : `${visible.length} shown`}</span>
+      <span class="text-xs faint">${visible.length === qActiveLines().length ? 'All lines shown' : `${visible.length} shown`}</span>
     </div>
     ${body || '<div class="empty"><div class="body">Nothing matches.</div></div>'}
-    <button data-q-add-line class="btn btn-ghost mt2">${icon('plus', 14, 'var(--muted)')} Add line not in stock list</button>
+    <button data-q-add-line class="btn btn-ghost mt2" ${ro ? 'style="display:none;"' : ''}>${icon('plus', 14, 'var(--muted)')} Add line not in stock list</button>
     <div style="height:12px;"></div>`;
 }
 function rerenderQuoteList() {
@@ -4507,9 +4560,62 @@ function onPopupChange(e) {
   }
 }
 
+/* ---------- Reorder mode: drag a line by its ≡ handle ---------- */
+let qDrag = null;
+document.addEventListener('pointerdown', (e) => {
+  const h = e.target.closest('[data-q-drag]');
+  if (!h || state.tab !== 'quote' || !state.quoteReorder) return;
+  const row = h.closest('[data-q-row]');
+  const grp = h.closest('[data-q-group]');
+  if (!row || !grp) return;
+  e.preventDefault();
+  try { h.setPointerCapture(e.pointerId); } catch (_) {}
+  row.classList.add('q-dragging');
+  qDrag = { row, grp, y: e.clientY, raf: 0 };
+  const scroll = () => {
+    if (!qDrag) return;
+    const edge = 70, vh = window.innerHeight;
+    if (qDrag.y < edge) window.scrollBy(0, -Math.ceil((edge - qDrag.y) / 6));
+    else if (qDrag.y > vh - edge - 60) window.scrollBy(0, Math.ceil((qDrag.y - (vh - edge - 60)) / 6));
+    qDragPlace();
+    qDrag.raf = requestAnimationFrame(scroll);
+  };
+  qDrag.raf = requestAnimationFrame(scroll);
+});
+function qDragPlace() {
+  const { row, grp, y } = qDrag;
+  const others = [...grp.querySelectorAll('[data-q-row]')].filter((el) => el !== row);
+  const before = others.find((el) => { const r = el.getBoundingClientRect(); return y < r.top + r.height / 2; });
+  if (before) { if (row.nextElementSibling !== before) grp.insertBefore(row, before); }
+  else if (grp.lastElementChild !== row) grp.appendChild(row);
+}
+document.addEventListener('pointermove', (e) => { if (qDrag) { qDrag.y = e.clientY; e.preventDefault(); } }, { passive: false });
+function qDragEnd() {
+  if (!qDrag) return;
+  cancelAnimationFrame(qDrag.raf);
+  const ids = [...qDrag.grp.querySelectorAll('[data-q-row]')].map((el) => el.dataset.qRow);
+  qDrag = null;
+  qApplyOrder(ids);
+  rerenderQuoteList();
+}
+document.addEventListener('pointerup', qDragEnd);
+document.addEventListener('pointercancel', qDragEnd);
+
 /* ---------- Quote tab events (main + toolbar) ---------- */
 function handleQuoteMainClick(btn) {
   if (btn.dataset.qFilter) { state.quoteFilter = btn.dataset.qFilter; renderTab(); return true; }
+  if (btn.hasAttribute('data-q-reorder')) { state.quoteReorder = !state.quoteReorder; renderTab(); return true; }
+  if (btn.dataset.qMove) {
+    const [id, dir] = btn.dataset.qMove.split(':');
+    const grp = btn.closest('[data-q-group]');
+    const ids = [...grp.querySelectorAll('[data-q-row]')].map((el) => el.dataset.qRow);
+    const i = ids.indexOf(id), j = i + Number(dir);
+    if (i < 0 || j < 0 || j >= ids.length) return true;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    qApplyOrder(ids);
+    rerenderQuoteList();
+    return true;
+  }
   if (btn.hasAttribute('data-q-rent')) { state.quoteRent = !state.quoteRent; persist('quoteRent'); qRentCache = {}; renderTab(); return true; }
   if (btn.dataset.qTick) {
     updateQuoteLines(state.quoteLines.map((l) => (l.id === btn.dataset.qTick ? { ...l, selected: !l.selected } : l)));
@@ -4665,7 +4771,7 @@ function qPdfData(lang) {
   const en = lang === 'en';
   const nm = (x) => (en && x.nameEn && x.nameEn.trim() ? x.nameEn.trim() : x.name);
   const unitOf = (u) => (en ? (QUOTE_UNIT_EN[u] || u) : u);
-  const lines = state.quoteLines.filter((l) => l.selected);
+  const lines = qActiveLines().filter((l) => l.selected);
   const skipped = [];
   const cats = [...(state.quoteCats || []).map((c) => ({ cat: c, lines: lines.filter((l) => l.catId === c.id) })),
     { cat: { name: '未分類', nameEn: 'Other' }, lines: lines.filter((l) => !qCat(l.catId)) }];
