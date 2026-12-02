@@ -2343,8 +2343,6 @@ function renderShipmentForm(m) {
     ${item ? `<p class="text-xs faint mb2">${escapeHtml(item.name)}</p>` : ''}
     ${fieldHtml('Header (optional)', `<input type="text" id="f_header" value="${escapeHtml(d.header)}" placeholder="e.g. Mataboi 6月到">`)}
     <p class="hint">A short label to help you recognize this batch at a glance — whatever's useful to you.</p>
-    ${fieldHtml('Send as (WhatsApp name, optional)', `<input type="text" id="f_sendAs" value="${escapeHtml(d.sendAs || '')}" placeholder="${escapeHtml(item ? item.name : '')}">`)}
-    <p class="hint">Orders taken from this batch use this name in the WhatsApp message. Blank = the item name. Stock is still tracked under the item.</p>
     ${fieldHtml('Supplier', `<select id="f_supplierId">
         <option value="">Not set</option>
         ${sortedSuppliers().map((s) => `<option value="${s.id}" ${s.id === d.supplierId ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('')}
@@ -2374,6 +2372,8 @@ function renderShipmentForm(m) {
           ? ` <strong>${claimed} of this figure is from pending orders not yet collected</strong> — if you undo one of those, that amount comes back automatically, so don't subtract it here as well.`
           : ''}</p>`;
     })() : ''}
+    ${fieldHtml('Send as (WhatsApp name, optional)', `<input type="text" id="f_sendAs" value="${escapeHtml(d.sendAs || '')}" placeholder="${escapeHtml(item ? item.name : '')}">`)}
+    <p class="hint">Orders taken from this batch use this name in the WhatsApp message. Blank = the item name. Stock is still tracked under the item.</p>
     ${fieldHtml('Notes (optional)', `<textarea id="f_notes" rows="3" placeholder="Anything else worth remembering about this batch">${escapeHtml(d.notes)}</textarea>`)}
     ${!canSave ? '<p class="warn-hint">Enter a quantity to save.</p>' : ''}
     <div class="row gap2 mt2">
