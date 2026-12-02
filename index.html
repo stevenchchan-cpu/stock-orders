@@ -464,7 +464,6 @@ const state = {
   runwayMonth: 'all',   // all | YYYY-MM (next 6 months)
   incomingFilterDate: '',
   incomingCumulative: false,
-  pastOrdersDate: '',        // '' = past orders hidden; a date = show that day's past orders (session-only)
   modal: null,               // { type: 'item'|'supplier'|'warehouse', mode:'new'|'edit', data, insertAfterId }
   editingPickupFor: null,    // cart line id
   editingSupplierFor: null,  // cart line id
@@ -1359,8 +1358,7 @@ function renderCartTab() {
             ${cartGroups.map((g) => renderSupplierCartCard(g)).join('')}
           </div>
         </section>` : ''}
-      ${renderIncomingSection(incomingOrders)}
-      ${renderPastOrdersSection(pastOrders)}
+      ${renderIncomingSection(incomingOrders, pastOrders)}
     </div>`;
 }
 
@@ -1525,13 +1523,17 @@ function cartBatchTag(l) {
   return '';
 }
 
-function renderIncomingSection(incomingOrders) {
-  if (incomingOrders.length === 0) return '';
+function renderIncomingSection(incomingOrders, pastOrders = []) {
+  if (incomingOrders.length === 0 && pastOrders.length === 0) return '';
+  // Past dates live in the same dropdown, under "Past dates". Picking one
+  // shows that day's orders (Revise only), e.g. to fix a cancellation.
+  const pastDates = Array.from(new Set(pastOrders.map((o) => o.expectedDate || todayStr()))).sort().reverse();
+  const pickedPast = state.incomingFilterDate && pastDates.includes(state.incomingFilterDate) ? state.incomingFilterDate : '';
 
   // Latest delivery date at the top (and in the dropdown), matching the
   // newest-sent-first order within each date.
   const availableDates = Array.from(new Set(incomingOrders.map((o) => o.expectedDate || todayStr()))).sort().reverse();
-  const visibleDates = !state.incomingFilterDate
+  const visibleDates = pickedPast ? [] : !state.incomingFilterDate
     ? availableDates
     : state.incomingCumulative
       ? availableDates.filter((d) => d <= state.incomingFilterDate)
@@ -1545,8 +1547,9 @@ function renderIncomingSection(incomingOrders) {
         <select id="incomingFilterDateSelect" style="width:auto;font-size:13px;padding:6px 8px;">
           <option value="">All upcoming dates</option>
           ${availableDates.map((d) => `<option value="${d}" ${d === state.incomingFilterDate ? 'selected' : ''}>${formatDateLabel(d)}</option>`).join('')}
+          ${pastDates.length ? `<optgroup label="Past dates (to revise)">${pastDates.map((d) => `<option value="${d}" ${d === pickedPast ? 'selected' : ''}>${formatDateLabel(d)}</option>`).join('')}</optgroup>` : ''}
         </select>
-        ${state.incomingFilterDate ? `
+        ${state.incomingFilterDate && !pickedPast ? `
           <div class="segmented">
             <button data-incoming-mode="only" class="${!state.incomingCumulative ? 'active' : ''}">Only that date</button>
             <button data-incoming-mode="through" class="${state.incomingCumulative ? 'active' : ''}">Through that date</button>
@@ -1563,6 +1566,14 @@ function renderIncomingSection(incomingOrders) {
             </div>
           </div>`;
       }).join('')}
+      ${pickedPast ? `
+        <p class="text-xs faint mb2">Past order — use Revise to fix it after a cancellation. Removing every line deletes the order; Key SKU quantities go back to their batch.</p>
+        <div class="mb2" data-cart-date-group>
+          <div class="text-xs" style="font-weight:500;margin-bottom:6px;color:var(--muted);">Collected ${formatDateLabel(pickedPast)}</div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${pastOrders.filter((o) => (o.expectedDate || todayStr()) === pickedPast).map((o) => renderIncomingOrderCard(o, true)).join('')}
+          </div>
+        </div>` : ''}
     </section>`;
 }
 
@@ -1618,31 +1629,6 @@ function renderIncomingOrderCard(o, past = false) {
                   </div>
                   `}
                 </div>`;
-}
-
-function renderPastOrdersSection(pastOrders) {
-  if (pastOrders.length === 0) return '';
-  const dates = Array.from(new Set(pastOrders.map((o) => o.expectedDate || todayStr()))).sort().reverse();
-  const sel = dates.includes(state.pastOrdersDate) ? state.pastOrdersDate : '';
-  const group = sel ? pastOrders.filter((o) => (o.expectedDate || todayStr()) === sel) : [];
-  return `
-    <section class="section">
-      <div class="section-label">Past orders</div>
-      <div class="row wrap gap2 mb2">
-        <select id="pastOrdersDateSelect" style="width:auto;font-size:13px;padding:6px 8px;">
-          <option value="">Choose a past date…</option>
-          ${dates.map((d) => `<option value="${d}" ${d === sel ? 'selected' : ''}>${formatDateLabel(d)}</option>`).join('')}
-        </select>
-      </div>
-      ${sel ? `
-        <p class="text-xs faint mb2">Use Revise to fix an order after a cancellation. Removing every line deletes the order. Key SKU quantities go back to their batch.</p>
-        <div class="mb2" data-cart-date-group>
-          <div class="text-xs" style="font-weight:500;margin-bottom:6px;color:var(--muted);">Collected ${formatDateLabel(sel)}</div>
-          <div style="display:flex;flex-direction:column;gap:8px;">
-            ${group.map((o) => renderIncomingOrderCard(o, true)).join('')}
-          </div>
-        </div>` : ''}
-    </section>`;
 }
 
 /* ============================================================
@@ -3908,7 +3894,6 @@ function onMainChange(e) {
   }
   if (t.dataset && t.dataset.setSupplier) { setCartSupplierOverride(t.dataset.setSupplier, t.value); state.editingSupplierFor = null; renderTab(); return; }
   if (t.id === 'incomingFilterDateSelect') { state.incomingFilterDate = t.value; renderTab(); return; }
-  if (t.id === 'pastOrdersDateSelect') { state.pastOrdersDate = t.value; state.revisingOrderId = null; renderTab(); return; }
   if (t.dataset && t.dataset.selectWarehouse) {
     const id = t.dataset.selectWarehouse;
     if (t.checked) state.selectedWarehousesForDriverMsg.push(id);
