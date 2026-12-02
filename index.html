@@ -462,6 +462,7 @@ const state = {
   runwayMonth: 'all',   // all | YYYY-MM (next 6 months)
   incomingFilterDate: '',
   incomingCumulative: false,
+  pastOrdersDate: '',        // '' = past orders hidden; a date = show that day's past orders (session-only)
   modal: null,               // { type: 'item'|'supplier'|'warehouse', mode:'new'|'edit', data, insertAfterId }
   editingPickupFor: null,    // cart line id
   editingSupplierFor: null,  // cart line id
@@ -622,6 +623,12 @@ function computeCartGroups() {
 function computeIncomingOrders() {
   // Newest sent first, so the order you just sent is at the top of its date.
   return state.orders.filter(isStillIncoming).sort((a, b) => (b.placedAt || '').localeCompare(a.placedAt || ''));
+}
+
+// Orders whose delivery day has passed (kept for 90 days). Only shown when a
+// past date is picked in the Cart tab, e.g. to fix an order after a cancellation.
+function computePastOrders() {
+  return state.orders.filter((o) => !isStillIncoming(o)).sort((a, b) => (b.placedAt || '').localeCompare(a.placedAt || ''));
 }
 
 function sendSupplierOrder(group, dateStr) {
@@ -1061,7 +1068,7 @@ function renderTabToolbar() {
       </button>`;
   }
   if (state.tab === 'cart') {
-    if (state.cart.length === 0 && computeIncomingOrders().length === 0) return '';
+    if (state.cart.length === 0 && computeIncomingOrders().length === 0 && computePastOrders().length === 0) return '';
     return `<input type="search" id="cartSearch" placeholder="Search supplier, item, or code…" value="${escapeHtml(state.cartSearch)}">`;
   }
   if (state.tab === 'stock') {
@@ -1318,7 +1325,9 @@ function renderCartTab() {
   const cartGroups = computeCartGroups();
   const incomingOrders = computeIncomingOrders();
 
-  if (state.cart.length === 0 && incomingOrders.length === 0) {
+  const pastOrders = computePastOrders();
+
+  if (state.cart.length === 0 && incomingOrders.length === 0 && pastOrders.length === 0) {
     return renderEmptyState('Nothing in your cart yet', "Add quantities to items on the Orders tab and they'll show up here, ready to review and send.");
   }
 
@@ -1333,6 +1342,7 @@ function renderCartTab() {
           </div>
         </section>` : ''}
       ${renderIncomingSection(incomingOrders)}
+      ${renderPastOrdersSection(pastOrders)}
     </div>`;
 }
 
@@ -1528,7 +1538,18 @@ function renderIncomingSection(incomingOrders) {
           <div class="mb2" data-cart-date-group>
             <div class="text-xs" style="font-weight:500;margin-bottom:6px;color:var(--forest);">Expected ${formatDateLabel(dateStr)}</div>
             <div style="display:flex;flex-direction:column;gap:8px;">
-              ${group.map((o) => {
+              ${group.map((o) => renderIncomingOrderCard(o)).join('')}
+            </div>
+          </div>`;
+      }).join('')}
+    </section>`;
+}
+
+
+// One sent order card (Cart tab). past = delivery day has passed: Revise only,
+// no Undo (Undo puts the lines back in the cart to re-send, which makes no
+// sense for an old order — remove its lines in Revise to cancel it instead).
+function renderIncomingOrderCard(o, past = false) {
                 const isRevising = state.revisingOrderId === o.id;
                 // Searchable haystack: supplier + every line's name and code.
                 const haystack = [
@@ -1544,7 +1565,7 @@ function renderIncomingSection(incomingOrders) {
                     <div class="text-sm" style="font-weight:500;color:var(--ink);">${escapeHtml(o.supplierName)}</div>
                     <div class="row" style="gap:6px;">
                       <button data-revise-order="${o.id}" class="btn-sm" style="color:var(--amber-text);background:var(--amber-bg);">${isRevising ? 'Done' : 'Revise'}</button>
-                      <button data-undo-order="${o.id}" class="btn-sm" style="color:var(--red-text);background:var(--red-bg);">Undo</button>
+                      ${past ? '' : `<button data-undo-order="${o.id}" class="btn-sm" style="color:var(--red-text);background:var(--red-bg);">Undo</button>`}
                     </div>
                   </div>
                   <div class="text-xs muted mb1">Ordered ${new Date(o.placedAt).toLocaleDateString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</div>
@@ -1576,13 +1597,32 @@ function renderIncomingSection(incomingOrders) {
                   </div>
                   `}
                 </div>`;
-              }).join('')}
-            </div>
-          </div>`;
-      }).join('')}
-    </section>`;
 }
 
+function renderPastOrdersSection(pastOrders) {
+  if (pastOrders.length === 0) return '';
+  const dates = Array.from(new Set(pastOrders.map((o) => o.expectedDate || todayStr()))).sort().reverse();
+  const sel = dates.includes(state.pastOrdersDate) ? state.pastOrdersDate : '';
+  const group = sel ? pastOrders.filter((o) => (o.expectedDate || todayStr()) === sel) : [];
+  return `
+    <section class="section">
+      <div class="section-label">Past orders</div>
+      <div class="row wrap gap2 mb2">
+        <select id="pastOrdersDateSelect" style="width:auto;font-size:13px;padding:6px 8px;">
+          <option value="">Choose a past date…</option>
+          ${dates.map((d) => `<option value="${d}" ${d === sel ? 'selected' : ''}>${formatDateLabel(d)}</option>`).join('')}
+        </select>
+      </div>
+      ${sel ? `
+        <p class="text-xs faint mb2">Use Revise to fix an order after a cancellation. Removing every line deletes the order. Key SKU quantities go back to their batch.</p>
+        <div class="mb2" data-cart-date-group>
+          <div class="text-xs" style="font-weight:500;margin-bottom:6px;color:var(--muted);">Collected ${formatDateLabel(sel)}</div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${group.map((o) => renderIncomingOrderCard(o, true)).join('')}
+          </div>
+        </div>` : ''}
+    </section>`;
+}
 
 /* ============================================================
    STOCK TAB
@@ -3748,6 +3788,7 @@ function onMainChange(e) {
   }
   if (t.dataset && t.dataset.setSupplier) { setCartSupplierOverride(t.dataset.setSupplier, t.value); state.editingSupplierFor = null; renderTab(); return; }
   if (t.id === 'incomingFilterDateSelect') { state.incomingFilterDate = t.value; renderTab(); return; }
+  if (t.id === 'pastOrdersDateSelect') { state.pastOrdersDate = t.value; state.revisingOrderId = null; renderTab(); return; }
   if (t.dataset && t.dataset.selectWarehouse) {
     const id = t.dataset.selectWarehouse;
     if (t.checked) state.selectedWarehousesForDriverMsg.push(id);
@@ -4239,7 +4280,7 @@ function renderQuoteCard(l) {
   const cat = qCat(l.catId);
   const needs = !cat || !l.unit;
   const arrow = info.trend ? `<span class="q-${info.trend}">${info.trend === 'up' ? '↑' : '↓'} <span class="q-mono">${qMoney(info.oldCost)}</span></span>` : '';
-  const mg = info.margin != null ? `<span class="q-mg ${info.margin < 0 ? 'neg' : ''}">${info.margin.toFixed(1)}%</span>` : '';
+  const mg = info.margin != null ? `<span class="q-mg ${info.margin < 0 ? 'neg' : ''}">$${qMoney(info.price - info.cur)} · ${info.margin.toFixed(1)}%</span>` : '';
   const link = (l.itemIds || []).length > 1 ? `<span class="q-link">🔗${l.itemIds.length}</span>` : '';
   const cost = info.cur != null ? `<span class="q-mono">$${qMoney(info.cur)}</span>` : '<span class="faint">No cost</span>';
   const ri = state.quoteRent && info.raw && info.raw.info ? info.raw.info : null;
@@ -4359,6 +4400,10 @@ function renderQuoteCalc(d) {
     <div class="row-between" style="border-top:1px solid var(--border);margin-top:4px;padding-top:4px;font-weight:700;">
       <span class="text-sm">Sale price <span class="text-xs muted" style="font-weight:400;">(up to 10¢)</span></span>
       <span class="q-mono" style="color:var(--forest);">$${qMoney(pr.price)}${d.unit ? `<span class="text-xs muted" style="font-family:Inter,sans-serif;font-weight:500;">/${escapeHtml(d.unit)}</span>` : ''}</span>
+    </div>
+    <div class="row-between text-sm" style="margin-top:2px;font-weight:600;color:${pr.price - cps < 0 ? 'var(--red-text)' : 'var(--ink)'};">
+      <span>Profit <span class="text-xs muted" style="font-weight:400;">(sale price − cost)</span></span>
+      <span class="q-mono">$${qMoney(pr.price - cps)}${d.unit ? `<span class="text-xs muted" style="font-family:Inter,sans-serif;font-weight:500;">/${escapeHtml(d.unit)}</span>` : ''} <span class="text-xs muted" style="font-weight:500;">${((pr.price - cps) / pr.price * 100).toFixed(1)}%</span></span>
     </div>
     ${state.quoteRent && raw.info && raw.info.extra > 0.005 ? `<div class="text-xs" style="color:var(--amber-strong);margin-top:2px;">Includes future rent ${qMoney(raw.info.extra)}/unit (landed stock, next ${QUOTE_RENT_MAX_MONTHS} months)</div>` : ''}
     ${state.quoteRent && raw.info && raw.info.noBurn ? `<div class="text-xs faint" style="margin-top:2px;">+Rent is on, but this item has no burn rate, so future rent can't be worked out.</div>` : ''}
