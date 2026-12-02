@@ -3373,7 +3373,7 @@ function buildDriverMessage() {
       const grouped = {};
       linesHere.filter((l) => l.toOwnWarehouse).forEach((l) => { grouped[l.name] = (grouped[l.name] || 0) + l.qty; });
       const breakdown = Object.entries(grouped).map(([name, qty]) => `${name} ${qty}`);
-      return [`${w.name}${total}`, ...breakdown].join('\n');
+      return [`${w.name} ${total}`, ...breakdown].join('\n');
     })
     .join('\n\n');
 }
