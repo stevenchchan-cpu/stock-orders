@@ -175,6 +175,12 @@
   .q-cutchip { display:inline-flex; align-items:center; gap:3px; background:#fff; border:1px solid var(--border); border-radius:999px; padding:3px 6px 3px 10px; font-size:13px; }
   .q-cutchip input { width:64px !important; padding:4px 6px !important; font-size:13px; }
   .q-cutchip button { padding:4px; }
+  /* Quote line editor: full-screen page with a fixed green top bar. */
+  .popup-backdrop.q-full { align-items:stretch; background:var(--cream); }
+  .popup-backdrop.q-full .popup-sheet { max-width:none; max-height:none; height:100vh; height:100dvh; border-radius:0; padding-top:0; }
+  .q-full-head { position:sticky; top:0; z-index:2; background:var(--forest); margin:0 -16px 14px !important; padding:calc(12px + env(safe-area-inset-top)) 16px 12px; }
+  .q-full-head > div { color:#fff; }
+  .q-full-head .btn-primary { background:#fff; color:var(--forest); }
   .q-cutsign { min-width:24px; height:24px; border-radius:999px; background:var(--green); color:var(--forest); font-weight:700; font-size:15px; padding:0 !important; }
   .q-cutsign.neg { background:var(--red-bg); color:var(--red-text); }
   .q-cuttotal { font-size:12px; color:var(--forest); font-weight:600; }
@@ -4527,9 +4533,9 @@ function renderQuoteLineEditor(p) {
     return `<span class="q-cutchip">${escapeHtml(cut.name)} <button data-q-cut-sign="${i}" class="q-cutsign ${(c.neg != null ? c.neg : Number(c.price) < 0) ? 'neg' : ''}" aria-label="Plus or minus">${(c.neg != null ? c.neg : Number(c.price) < 0) ? '−' : '+'}</button>$<input type="number" inputmode="decimal" step="0.1" data-q-cut-price="${i}" value="${escapeHtml(c.price === '' ? '' : String(Math.abs(Number(c.price)) || c.price))}" placeholder="0.00"><span class="q-cuttotal q-mono" id="qCutTotal${i}">${qCutTotalText(d, c)}</span><button data-q-cut-remove="${i}" aria-label="Remove">${icon('x', 12, 'var(--red-text)')}</button></span>`;
   }).join('');
   return `
-    <div class="popup-backdrop" data-popup-backdrop>
+    <div class="popup-backdrop q-full" data-popup-backdrop>
       <div class="popup-sheet q-sheet">
-        <div class="row-between mb2">
+        <div class="row-between mb2 q-full-head">
           <button data-close-popup class="btn-sm btn-cancel">Cancel</button>
           <div class="text-sm truncate" style="font-weight:600;max-width:55%;">${escapeHtml(d.name || 'New line')}</div>
           <button data-q-save-line class="btn-sm btn-primary">Save</button>
