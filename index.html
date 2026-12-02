@@ -631,6 +631,19 @@ function computePastOrders() {
   return state.orders.filter((o) => !isStillIncoming(o)).sort((a, b) => (b.placedAt || '').localeCompare(a.placedAt || ''));
 }
 
+/* WhatsApp name for a cart line: the name typed on the line (✎) first, then
+   the batch's "Send as" name, then the item name. Stock and Key SKU tracking
+   always stay on the item itself. */
+function lineSendName(l, item) {
+  item = item || l.item || state.items.find((i) => i.id === l.itemId);
+  const own = (l.sendAs || '').trim();
+  if (own) return { name: own, source: 'line' };
+  const sh = l.shipmentId && state.shipments.find((s) => s.id === l.shipmentId);
+  const bn = sh && (sh.sendAs || '').trim();
+  if (bn) return { name: bn, source: 'batch' };
+  return { name: item ? item.name : '', source: 'item' };
+}
+
 function sendSupplierOrder(group, dateStr) {
   const { supplier, lines } = group;
   const expectedDate = dateStr || todayStr();
@@ -638,7 +651,7 @@ function sendSupplierOrder(group, dateStr) {
   const prefix = supplier.isInternalAccount ? supplier.name : undefined;
   const message = buildMessage(
     supplier.name,
-    lines.map((l) => ({ name: l.item.name, qty: l.qty, unit: l.item.unit, toOwnWarehouse: l.toOwnWarehouse })),
+    lines.map((l) => ({ name: lineSendName(l).name, qty: l.qty, unit: l.item.unit, toOwnWarehouse: l.toOwnWarehouse })),
     expectedDate,
     isAdditional,
     prefix
@@ -654,7 +667,9 @@ function sendSupplierOrder(group, dateStr) {
     items: lines.map((l) => ({
       itemId: l.itemId,
       qty: l.qty,
-      name: l.item.name,
+      name: lineSendName(l).name,
+      ...(lineSendName(l).name !== l.item.name ? { stockName: l.item.name } : {}),
+      ...((l.sendAs || '').trim() ? { sendAs: l.sendAs.trim() } : {}),
       unit: l.item.unit,
       toOwnWarehouse: l.toOwnWarehouse || false,
       pickupWarehouseId: l.pickupWarehouseId || '',
@@ -700,6 +715,7 @@ function cancelOrder(order) {
       ...(line.shipmentId ? { shipmentId: line.shipmentId } : {}),
       ...(line.spot ? { spot: true } : {}),
       ...(Number(line.price) > 0 ? { price: Number(line.price) } : {}),
+      ...(line.sendAs ? { sendAs: line.sendAs } : {}),
     };
   });
   updateCart([...state.cart, ...restoredLines]);
@@ -1448,11 +1464,14 @@ function renderCartLineRow(l, supplierIdForCard) {
   const pickupWh = l.pickupWarehouseId && state.warehouses.find((w) => w.id === l.pickupWarehouseId);
   const isEditingPickup = state.editingPickupFor === l.id;
   const isEditingSupplier = state.editingSupplierFor === l.id;
+  const sn = lineSendName(l);
+  const renamed = sn.source !== 'item';
   return `
     <div class="text-sm" data-cart-line="${l.id}">
       <div class="row-between">
         <div class="flex1">
-          <button data-edit-cart-price="${l.id}" class="price-link" style="color:var(--ink-soft);text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:3px;">${escapeHtml(l.item.name)}</button>
+          <button data-edit-cart-price="${l.id}" class="price-link" style="${renamed ? 'color:var(--ink);font-weight:600;' : 'color:var(--ink-soft);'}text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:3px;">${escapeHtml(sn.name)}</button><button data-edit-send-as="${l.id}" title="Name on WhatsApp" style="color:var(--faint);font-size:12px;padding:0 4px;">✎</button>
+          ${renamed ? `<div class="text-xs faint">${sn.source === 'batch' ? 'from batch · ' : ''}庫存: ${escapeHtml(l.item.name)}</div>` : ''}
           ${l.toOwnWarehouse ? `<span class="text-xs" style="margin-left:4px;font-weight:600;color:var(--amber-text);">(W)</span>` : ''}
           ${l.supplierOverride ? `<div class="text-xs" style="color:var(--amber-strong);">${l.shipmentId ? 'usual' : 'moved from'} ${escapeHtml((state.suppliers.find((s) => s.id === l.item.supplierId) || {}).name || 'original supplier')}</div>` : ''}
         </div>
@@ -1556,7 +1575,7 @@ function renderIncomingOrderCard(o, past = false) {
                   o.supplierName || '',
                   ...(o.items || []).map((l) => {
                     const it = state.items.find((i) => i.id === l.itemId);
-                    return `${l.name || ''} ${it && it.itemCode ? it.itemCode : ''}`;
+                    return `${l.name || ''} ${l.stockName || ''} ${it && it.itemCode ? it.itemCode : ''}`;
                   }),
                 ].join(' ').toLowerCase();
                 return `
@@ -1578,7 +1597,7 @@ function renderIncomingOrderCard(o, past = false) {
                       return `
                       <div style="border-top:1px solid var(--border);padding-top:8px;">
                         <div class="row-between" style="gap:8px;">
-                          <div class="text-xs" style="color:var(--ink);">${escapeHtml(l.name)}${l.toOwnWarehouse ? ' <span style="font-weight:600;color:var(--amber-text);">(W)</span>' : ''}</div>
+                          <div class="text-xs" style="color:var(--ink);">${escapeHtml(l.name)}${l.stockName ? ` <span class="faint">(庫存: ${escapeHtml(l.stockName)})</span>` : ''}${l.toOwnWarehouse ? ' <span style="font-weight:600;color:var(--amber-text);">(W)</span>' : ''}</div>
                           <button data-remove-order-line="${o.id}:${idx}" title="Remove this item — e.g. out of stock" class="shrink0">${icon('x', 14, 'var(--red-text)')}</button>
                         </div>
                         <div class="row-between" style="gap:8px;margin-top:5px;">
@@ -2295,7 +2314,7 @@ function supplierDefaultWarehouse(supplierId) {
 function openShipmentModal(mode, shipment, itemId, returnTo) {
   const item = state.items.find((i) => i.id === itemId);
   const draft = shipment ? {
-    itemId: shipment.itemId, header: shipment.header || '',
+    itemId: shipment.itemId, header: shipment.header || '', sendAs: shipment.sendAs || '',
     supplierId: shipment.supplierId || (item ? item.supplierId : '') || '',
     askingPrice: shipment.askingPrice ?? '',
     quantity: shipment.quantity ?? 0, etaDate: shipment.etaDate || '',
@@ -2305,7 +2324,7 @@ function openShipmentModal(mode, shipment, itemId, returnTo) {
     warehouseId: shipmentWarehouseId(shipment),
     whAuto: shipment.warehouseId ? '' : shipmentWarehouseId(shipment),
   } : {
-    itemId, header: '', supplierId: (item ? item.supplierId : '') || '', askingPrice: '',
+    itemId, header: '', sendAs: '', supplierId: (item ? item.supplierId : '') || '', askingPrice: '',
     quantity: 0, etaDate: '', rentFreeDeadline: '', received: false, notes: '', drawnDown: 0,
     rfAuto: '',
     warehouseId: supplierDefaultWarehouse(item ? item.supplierId : ''),
@@ -2324,6 +2343,8 @@ function renderShipmentForm(m) {
     ${item ? `<p class="text-xs faint mb2">${escapeHtml(item.name)}</p>` : ''}
     ${fieldHtml('Header (optional)', `<input type="text" id="f_header" value="${escapeHtml(d.header)}" placeholder="e.g. Mataboi 6月到">`)}
     <p class="hint">A short label to help you recognize this batch at a glance — whatever's useful to you.</p>
+    ${fieldHtml('Send as (WhatsApp name, optional)', `<input type="text" id="f_sendAs" value="${escapeHtml(d.sendAs || '')}" placeholder="${escapeHtml(item ? item.name : '')}">`)}
+    <p class="hint">Orders taken from this batch use this name in the WhatsApp message. Blank = the item name. Stock is still tracked under the item.</p>
     ${fieldHtml('Supplier', `<select id="f_supplierId">
         <option value="">Not set</option>
         ${sortedSuppliers().map((s) => `<option value="${s.id}" ${s.id === d.supplierId ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('')}
@@ -3383,6 +3404,54 @@ function renderPopup() {
   else if (p.type === 'purchases') root.innerHTML = renderPurchaseDetails(p);
   else if (p.type === 'qLine') root.innerHTML = renderQuoteLineEditor(p);
   else if (p.type === 'qItems') root.innerHTML = renderQuoteItemPicker(p);
+  else if (p.type === 'sendAs') root.innerHTML = renderSendAsPopup(p);
+}
+
+/* ✎ on a cart line: the name the supplier sees on WhatsApp, this order only.
+   Blank = the batch's "Send as" name, or the item name. */
+function renderSendAsPopup(p) {
+  const line = state.cart.find((c) => c.id === p.lineId);
+  const item = line && state.items.find((i) => i.id === line.itemId);
+  if (!line || !item) return '';
+  const fallback = lineSendName({ ...line, sendAs: '' }, item);
+  const recent = (item.sendAsRecent || []).filter((n) => n && n !== fallback.name);
+  return `
+    <div class="popup-backdrop" data-popup-backdrop>
+      <div class="popup-sheet">
+        <div class="row-between mb2">
+          <button data-close-popup class="btn-sm btn-cancel">Cancel</button>
+          <div class="text-sm" style="font-weight:600;">WhatsApp 名稱</div>
+          <button data-send-as-save class="btn-sm btn-primary">Save</button>
+        </div>
+        <div class="text-xs faint mb1">庫存項目: ${escapeHtml(item.name)} (stock tracking unchanged)</div>
+        <div class="field"><label>Name on WhatsApp (this order only)</label>
+          <input type="text" id="sendAsInput" value="${escapeHtml(p.value)}" placeholder="${escapeHtml(fallback.name)}"></div>
+        <p class="hint" style="margin-top:-4px;">Blank = ${fallback.source === 'batch' ? 'the batch name' : 'the item name'}: ${escapeHtml(fallback.name)}</p>
+        ${recent.length ? `
+          <div class="text-xs muted mb1">Recently used</div>
+          <div class="row wrap" style="gap:6px;margin-bottom:12px;">
+            ${recent.map((n) => `<button data-send-as-pick="${escapeHtml(n)}" style="padding:6px 12px;border-radius:999px;font-size:13px;${n === p.value ? 'background:var(--forest);color:#fff;' : 'background:var(--tint);color:var(--ink);'}">${escapeHtml(n)}</button>`).join('')}
+          </div>` : ''}
+        ${p.value ? `<button data-send-as-reset class="btn btn-ghost">↺ Back to ${escapeHtml(fallback.name)}</button>` : ''}
+      </div>
+    </div>`;
+}
+
+function saveSendAs(lineId, value) {
+  const v = (value || '').trim();
+  const line = state.cart.find((c) => c.id === lineId);
+  if (!line) return;
+  updateCart(state.cart.map((c) => {
+    if (c.id !== lineId) return c;
+    const { sendAs, ...rest } = c;
+    return v ? { ...rest, sendAs: v } : rest;
+  }));
+  if (v) {
+    // Remember the last 5 names used for this item, newest first.
+    updateItems(state.items.map((it) => it.id === line.itemId
+      ? { ...it, sendAsRecent: [v, ...(it.sendAsRecent || []).filter((n) => n !== v)].slice(0, 5) }
+      : it));
+  }
 }
 
 /* Cart price: own on-screen number pad (digits + decimal point only), so
@@ -3539,6 +3608,14 @@ function onPopupClick(e) {
   if (!btn) return;
   if (btn.hasAttribute('data-close-popup')) { closePopup(); return; }
   if (handleQuotePopupClick(btn, p)) return;
+  if (p.type === 'sendAs') {
+    if (btn.dataset.sendAsPick != null) { saveSendAs(p.lineId, btn.dataset.sendAsPick); closePopup(); renderTab(); return; }
+    if (btn.hasAttribute('data-send-as-reset')) { saveSendAs(p.lineId, ''); closePopup(); renderTab(); return; }
+    if (btn.hasAttribute('data-send-as-save')) {
+      const el = document.getElementById('sendAsInput');
+      saveSendAs(p.lineId, el ? el.value : p.value); closePopup(); renderTab(); return;
+    }
+  }
   if (btn.dataset.padKey) { pressPadKey(btn.dataset.padKey); return; }
   if (btn.hasAttribute('data-pad-clear')) { p.value = ''; pressPadKey('back'); return; }
   if (btn.hasAttribute('data-pad-save')) {
@@ -3701,6 +3778,11 @@ function onMainClick(e) {
   if (btn.hasAttribute('data-scroll-to-missing-pickup')) { scrollToMissingPickup(); return; }
   if (btn.dataset.editPickup) { state.editingPickupFor = state.editingPickupFor === btn.dataset.editPickup ? null : btn.dataset.editPickup; state.editingSupplierFor = null; renderTab(); return; }
   if (btn.dataset.editSupplier) { state.editingSupplierFor = state.editingSupplierFor === btn.dataset.editSupplier ? null : btn.dataset.editSupplier; state.editingPickupFor = null; renderTab(); return; }
+  if (btn.dataset.editSendAs) {
+    const line = state.cart.find((c) => c.id === btn.dataset.editSendAs);
+    if (line) openPopup({ type: 'sendAs', lineId: line.id, value: line.sendAs || '' });
+    return;
+  }
   if (btn.dataset.removeLine) { setCartQty(btn.dataset.removeLine, 0); renderTab(); return; }
   if (btn.dataset.undoOrder) { cancelOrder(state.orders.find((o) => o.id === btn.dataset.undoOrder)); return; }
   if (btn.dataset.reviseOrder) { state.revisingOrderId = state.revisingOrderId === btn.dataset.reviseOrder ? null : btn.dataset.reviseOrder; renderTab(); return; }
@@ -3879,7 +3961,7 @@ function onModalClick(e) {
     if (!(Number(d.quantity) > 0)) return;
     const next = {
       id: state.modal.data ? state.modal.data.id : undefined,
-      itemId: d.itemId, header: (d.header || '').trim(), supplierId: d.supplierId || '',
+      itemId: d.itemId, header: (d.header || '').trim(), sendAs: (d.sendAs || '').trim(), supplierId: d.supplierId || '',
       warehouseId: d.warehouseId || '',
       askingPrice: d.askingPrice === '' ? null : Number(d.askingPrice) || 0,
       quantity: Number(d.quantity) || 0,
