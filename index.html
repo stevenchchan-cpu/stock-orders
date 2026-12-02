@@ -2972,8 +2972,8 @@ function burnWindow() {
    inside the 60-day window, average over the days since that first order
    instead of the full window, as a ballpark. At least ITEM_MIN_DAYS, so one
    recent order isn't read as a day's usage. partial = true for these. */
-const ITEM_MIN_DAYS = 7;
-const ITEM_MIN_TRADING_DAYS = 6;
+const ITEM_MIN_DAYS = 30;
+const ITEM_MIN_TRADING_DAYS = 26;
 function itemFirstOrderDate(itemId, excluded) {
   const today = todayStr();
   let first = '';
