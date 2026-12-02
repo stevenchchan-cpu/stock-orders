@@ -2161,7 +2161,7 @@ function renderRunwayDetailModal(m) {
   const burn = effectiveBurn(item);
   const autoBurn = autoBurnRate(item.id);
   const usingAuto = !!(autoBurn && autoBurn > 0);
-  const bw = burnWindow();
+  const bw = itemBurnWindow(item.id, null, new Set(state.suppliers.filter((s) => s.isInternalSupplier).map((s) => s.id)));
   const unitStr = item.unit ? ' ' + escapeHtml(item.unit) : '';
 
   const atWarehouse = rows.length ? rows[0].balance : 0;
@@ -2281,7 +2281,7 @@ function renderRunwayDetailModal(m) {
         <input type="number" inputmode="decimal" data-daily-burn-for="${item.id}" value="${item.dailyBurn ?? 0}" class="font-mono"
           style="width:62px;padding:6px 8px;border-radius:8px;border:1.5px solid var(--forest);background:#F2F7F5;color:var(--forest);font-weight:700;font-size:15px;${usingAuto ? 'opacity:.55;' : ''}">
       </div>
-      <div><div class="text-xs muted">Avg /day${bw ? ` (${bw.days}d)` : ''}</div><div class="font-mono text-sm" style="font-weight:700;${usingAuto ? 'color:var(--forest);' : ''}">${usingAuto ? Math.round(autoBurn * 10) / 10 : (bw ? '0 — using manual' : `need ${MIN_HISTORY_DAYS}d history`)}</div></div>
+      <div><div class="text-xs muted">Avg /day${bw ? ` (${bw.partial ? '≈' : ''}${bw.days}d)` : ''}</div><div class="font-mono text-sm" style="font-weight:700;${usingAuto ? 'color:var(--forest);' : ''}">${usingAuto ? Math.round(autoBurn * 10) / 10 : (bw ? '0 — using manual' : `need ${MIN_HISTORY_DAYS}d history`)}</div></div>
       <div><div class="text-xs muted">At warehouse</div><div class="font-mono text-sm" style="font-weight:700;">${atWarehouse}</div></div>
       ${(() => { const w = weightedAvgCost(item); return `<div><div class="text-xs muted">Avg cost</div><div class="font-mono text-sm" style="font-weight:700;color:var(--forest);">${w ? fmtMoney(w.avg) : '—'}</div></div>`; })()}
       ${inTransitNow > 0 ? `<div><div class="text-xs muted">In transit</div><div class="font-mono text-sm" style="font-weight:700;color:#3B7EA1;">${inTransitNow}</div></div>` : ''}
@@ -2968,10 +2968,35 @@ function burnWindow() {
   if (days < MIN_HISTORY_DAYS) return null;
   return { start, end: today, days };
 }
-function autoBurnRate(itemId) {
-  const win = burnWindow();
+/* Newer items: if an item's first order (in the 90 days of orders kept) is
+   inside the 60-day window, average over the days since that first order
+   instead of the full window, as a ballpark. At least ITEM_MIN_DAYS, so one
+   recent order isn't read as a day's usage. partial = true for these. */
+const ITEM_MIN_DAYS = 7;
+const ITEM_MIN_TRADING_DAYS = 6;
+function itemFirstOrderDate(itemId, excluded) {
+  const today = todayStr();
+  let first = '';
+  state.orders.forEach((o) => {
+    if (excluded && excluded.has(o.supplierId)) return;
+    const d = orderDateStr(o);
+    if (!d || d > today || (first && d >= first)) return;
+    if ((o.items || []).some((l) => l.itemId === itemId && Number(l.qty) > 0)) first = d;
+  });
+  return first;
+}
+function itemBurnWindow(itemId, win, excluded) {
+  win = win || burnWindow();
   if (!win) return null;
+  const first = itemFirstOrderDate(itemId, excluded);
+  if (!first || first <= win.start) return { ...win, partial: false };
+  const days = Math.max(ITEM_MIN_DAYS, -daysFromToday(first) + 1);
+  return { start: first, end: win.end, days, partial: true };
+}
+function autoBurnRate(itemId) {
   const excluded = new Set(state.suppliers.filter((s) => s.isInternalSupplier).map((s) => s.id));
+  const win = itemBurnWindow(itemId, null, excluded);
+  if (!win) return null;
   const total = state.orders.reduce((sum, o) => {
     const d = orderDateStr(o);
     if (!d || d < win.start || d > win.end) return sum;
@@ -3012,16 +3037,27 @@ function computeSuggestionBase() {
     if (counted) tradingDays.add(d);
   });
   if (tradingDays.size === 0) return null;
+  // Newer items: count only the trading days since their first order.
+  const firstSeen = {};
+  Object.keys(totals).forEach((id) => {
+    const iw = itemBurnWindow(id, win, excluded);
+    if (iw && iw.partial) firstSeen[id] = iw.start;
+  });
+  const dayList = [...tradingDays];
   const cartShop = {};
   state.cart.forEach((c) => {
     if (c.toOwnWarehouse) return;
     cartShop[c.itemId] = (cartShop[c.itemId] || 0) + (Number(c.qty) || 0);
   });
-  return { totals, tradingDays: tradingDays.size, cartShop };
+  const itemDays = {};
+  Object.entries(firstSeen).forEach(([id, start]) => {
+    itemDays[id] = Math.min(tradingDays.size, Math.max(ITEM_MIN_TRADING_DAYS, dayList.filter((d) => d >= start).length));
+  });
+  return { totals, tradingDays: tradingDays.size, itemDays, cartShop };
 }
 function suggestedQty(base, itemId, alreadyOrdered) {
   if (!base || !base.totals[itemId]) return null;
-  const avg = base.totals[itemId] / base.tradingDays;
+  const avg = base.totals[itemId] / ((base.itemDays && base.itemDays[itemId]) || base.tradingDays);
   const need = avg - (alreadyOrdered || 0) - (base.cartShop[itemId] || 0);
   if (need < 0.5) return null;
   return { qty: Math.max(1, Math.round(need)), avg };
