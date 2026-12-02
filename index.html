@@ -175,6 +175,8 @@
   .q-cutchip { display:inline-flex; align-items:center; gap:3px; background:#fff; border:1px solid var(--border); border-radius:999px; padding:3px 6px 3px 10px; font-size:13px; }
   .q-cutchip input { width:64px !important; padding:4px 6px !important; font-size:13px; }
   .q-cutchip button { padding:4px; }
+  .q-cutsign { min-width:24px; height:24px; border-radius:999px; background:var(--green); color:var(--forest); font-weight:700; font-size:15px; padding:0 !important; }
+  .q-cutsign.neg { background:var(--red-bg); color:var(--red-text); }
   .q-cuttotal { font-size:12px; color:var(--forest); font-weight:600; }
   .q-addcut { width:auto !important; border-style:dashed !important; color:var(--forest); font-weight:600; padding:6px 10px !important; border-radius:999px !important; font-size:13px; }
   .q-itemrow { width:100%; display:flex; align-items:center; gap:10px; padding:10px 4px; border-bottom:1px solid var(--border); font-size:14px; }
@@ -4370,7 +4372,7 @@ function renderQuoteCard(l) {
   const rent = !ri ? '' : ri.extra > 0.005 ? `<span class="q-rent">+future rent ${qMoney(ri.extra * qFactor(l.factor))}</span>`
     : ri.noBurn ? '<span class="faint">no burn rate</span>' : '';
   // Cut price is an add-on; show the total the client will see.
-  const cuts = info.price == null ? '' : (l.cuts || []).filter((c) => qCut(c.cutId) && Number(c.price) > 0)
+  const cuts = info.price == null ? '' : (l.cuts || []).filter((c) => qCut(c.cutId) && Number(c.price))
     .map((c) => `${escapeHtml(qCut(c.cutId).name)} <b class="q-mono">${qMoney(info.price + Number(c.price))}</b>`).join(' · ');
   return `
     <div class="card q-card ${l.selected ? '' : 'q-off'}">
@@ -4457,7 +4459,7 @@ function qDraftPrice(d) {
 }
 function qCutTotalText(d, c) {
   const p = qDraftPrice(d);
-  return p != null && Number(c.price) > 0 ? '= ' + qMoney(p + Number(c.price)) : '';
+  return p != null && Number(c.price) ? '= ' + qMoney(p + Number(c.price)) : '';
 }
 function qDraftPriceText(d) { const p = qDraftPrice(d); return p == null ? '' : qMoney(p); }
 function refreshQuoteEditorNumbers(d, skip) {
@@ -4501,7 +4503,7 @@ function renderQuoteLineEditor(p) {
   const cutsHtml = d.cuts.map((c, i) => {
     const cut = qCut(c.cutId);
     if (!cut) return '';
-    return `<span class="q-cutchip">${escapeHtml(cut.name)} +$<input type="number" inputmode="decimal" step="0.1" data-q-cut-price="${i}" value="${escapeHtml(c.price)}" placeholder="0.00"><span class="q-cuttotal q-mono" id="qCutTotal${i}">${qCutTotalText(d, c)}</span><button data-q-cut-remove="${i}" aria-label="Remove">${icon('x', 12, 'var(--red-text)')}</button></span>`;
+    return `<span class="q-cutchip">${escapeHtml(cut.name)} <button data-q-cut-sign="${i}" class="q-cutsign ${(c.neg != null ? c.neg : Number(c.price) < 0) ? 'neg' : ''}" aria-label="Plus or minus">${(c.neg != null ? c.neg : Number(c.price) < 0) ? '−' : '+'}</button>$<input type="number" inputmode="decimal" step="0.1" data-q-cut-price="${i}" value="${escapeHtml(c.price === '' ? '' : String(Math.abs(Number(c.price)) || c.price))}" placeholder="0.00"><span class="q-cuttotal q-mono" id="qCutTotal${i}">${qCutTotalText(d, c)}</span><button data-q-cut-remove="${i}" aria-label="Remove">${icon('x', 12, 'var(--red-text)')}</button></span>`;
   }).join('');
   return `
     <div class="popup-backdrop" data-popup-backdrop>
@@ -4530,7 +4532,7 @@ function renderQuoteLineEditor(p) {
           <div class="field flex1"><label>Max $ profit</label><input type="number" inputmode="decimal" step="0.1" data-qd="cap" value="${escapeHtml(d.cap)}" placeholder="none"></div>
         </div>
         <div class="q-calc" id="qCalc">${renderQuoteCalc(d)}</div>
-        <div class="field"><label>Cuts / added value (+$ on top of the sale price; the quote shows the total)</label>
+        <div class="field"><label>Cuts / added value (+ or − $ on the sale price; tap +/− to switch; the quote shows the total)</label>
           <div class="q-cuts-edit">${cutsHtml}
             ${cutAdd.length ? `<select data-q-add-cut class="q-addcut"><option value="">＋ Add cut</option>${cutAdd.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('')}</select>` : ''}
           </div>
@@ -4585,7 +4587,7 @@ function saveQuoteLineFromPopup() {
   const line = {
     name, nameEn: d.nameEn.trim(), catId: d.catId, unit: d.unit, factor: qFactor(d.factor),
     itemIds: [...d.itemIds], margin: Number(d.margin) || 0, cap: qCapValue(d.cap),
-    cuts: d.cuts.filter((c) => qCut(c.cutId)).map((c) => ({ cutId: c.cutId, price: Number(c.price) > 0 ? Number(c.price) : null })),
+    cuts: d.cuts.filter((c) => qCut(c.cutId)).map((c) => ({ cutId: c.cutId, price: Number(c.price) ? Number(c.price) : null })),
     manual: d.itemIds.length === 0 ? true : !!d.manual && d.itemIds.length === 0,
     manualCost: d.itemIds.length === 0 && Number(d.manualCost) > 0 ? Number(d.manualCost) : null,
     baseCost: raw && raw.item ? raw.cost : null,
@@ -4612,6 +4614,18 @@ function handleQuotePopupClick(btn, p) {
     if (!p.draft.name) { const it = state.items.find((i) => i.id === id); if (it) p.draft.name = it.name; }
     const el = document.getElementById('qItemList');
     if (el) el.innerHTML = renderQuoteItemList(p);
+    return true;
+  }
+  if (btn.dataset.qCutSign != null && btn.dataset.qCutSign !== '') {
+    // Phone number pads have no minus key, so +/− is a tap toggle.
+    const c = p.draft.cuts[Number(btn.dataset.qCutSign)];
+    if (c) {
+      const neg = !(c.neg != null ? c.neg : Number(c.price) < 0);
+      c.neg = neg;
+      const v = String(c.price).replace('-', '');
+      c.price = v === '' ? '' : (neg ? '-' + v : v);
+      renderPopup();
+    }
     return true;
   }
   if (btn.dataset.qCutRemove != null && btn.dataset.qCutRemove !== '') {
@@ -4660,7 +4674,7 @@ function onPopupInput(e) {
     if (t.dataset.qCutPrice != null) {
       const i = Number(t.dataset.qCutPrice);
       const c = p.draft.cuts[i];
-      if (c) { c.price = t.value; const el = document.getElementById('qCutTotal' + i); if (el) el.textContent = qCutTotalText(p.draft, c); }
+      if (c) { const neg = c.neg != null ? c.neg : Number(c.price) < 0; const v = String(t.value).replace('-', ''); c.neg = neg; c.price = v === '' ? '' : (neg ? '-' + v : v); const el = document.getElementById('qCutTotal' + i); if (el) el.textContent = qCutTotalText(p.draft, c); }
       return;
     }
   }
@@ -4911,7 +4925,7 @@ function qPdfData(lang) {
       const g = [{ name: nm(l), price: qMoney(info.price), unit, cut: false }];
       (l.cuts || []).forEach((c) => {
         const cut = qCut(c.cutId);
-        if (!cut || !(Number(c.price) > 0)) return;
+        if (!cut || !Number(c.price)) return;
         g.push({ name: nm(cut), price: qMoney(info.price + Number(c.price)), unit, cut: true });
       });
       groups.push(g);
