@@ -484,6 +484,7 @@ const state = {
   showWarehouses: false,
   showBackup: false,
   showCloud: false,
+  showOldFinished: false,   // Runway item page: older finished batches (session-only)
   showSuppliers: false,
   selectedWarehousesForDriverMsg: [],
   stockSearch: '',
@@ -2708,13 +2709,24 @@ function renderRunwayDetailModal(m) {
       </div>`;
     }).join('');
 
-  const finished = state.shipments.filter((s) => s.itemId === item.id && shipmentRemaining(s) <= 0);
-  const finishedRows = finished.map((s) => `
+  // Finished batches: the last week shows as before; older ones (kept in
+  // cloud mode) sit behind a "Show older" button so the page stays short.
+  const finCut = new Date(); finCut.setDate(finCut.getDate() - FINISHED_SHIPMENT_RETENTION_DAYS);
+  const finCutStr = toLocalDateStr(finCut);
+  const finished = state.shipments.filter((s) => s.itemId === item.id && shipmentRemaining(s) <= 0)
+    .sort((a, b) => String(b.finishedAt || '').localeCompare(String(a.finishedAt || '')));
+  const recentFinished = finished.filter((s) => !s.finishedAt || s.finishedAt >= finCutStr);
+  const olderFinished = finished.filter((s) => s.finishedAt && s.finishedAt < finCutStr);
+  const finRow = (s) => `
     <div class="card row" style="padding:10px 12px;opacity:.5;gap:8px;">
       <button data-edit-shipment="${s.id}" class="flex1" style="text-align:left;min-width:0;">
-        <div class="text-sm truncate">${s.header ? escapeHtml(s.header) : 'Shipment'} · ${s.quantity}${unitStr} <span class="tag">Finished</span></div>
+        <div class="text-sm truncate">${s.header ? escapeHtml(s.header) : 'Shipment'} · ${s.quantity}${unitStr} <span class="tag">Finished${s.finishedAt ? ' ' + escapeHtml(s.finishedAt.slice(5).split('-').reverse().map(Number).join('/')) : ''}</span></div>
       </button>
-    </div>`).join('');
+    </div>`;
+  const finishedRows = recentFinished.map(finRow).join('')
+    + (olderFinished.length ? (state.showOldFinished
+      ? olderFinished.map(finRow).join('') + `<button data-toggle-old-finished class="btn btn-ghost btn-sm" style="margin-top:6px;">Hide older finished</button>`
+      : `<button data-toggle-old-finished class="btn btn-ghost btn-sm" style="margin-top:6px;">Show ${olderFinished.length} older finished batch${olderFinished.length === 1 ? '' : 'es'}</button>`) : '');
 
   const body = `
     <div class="row wrap gap2 mb2" style="align-items:flex-end;">
@@ -3528,6 +3540,10 @@ const ORDER_RETENTION_DAYS = 90;
 const FINISHED_SHIPMENT_RETENTION_DAYS = 7;
 function pruneOldData() {
   rememberFinishedBatchCosts(state.shipments); // before any finished batch is deleted
+  // Cloud sync has room for everything (1 GB free), so history is kept:
+  // old orders and finished shipments are only trimmed in phone-only mode,
+  // where Safari's ~5 MB limit applies.
+  if (CLOUD_MODE) { pruneOrphanCart(); return; }
   const orderCutoff = new Date();
   orderCutoff.setDate(orderCutoff.getDate() - ORDER_RETENTION_DAYS);
   const orderCutoffStr = toLocalDateStr(orderCutoff);
@@ -3554,7 +3570,10 @@ function pruneOldData() {
   const keptShipments = state.shipments.filter((s) =>
     !s.finishedAt || s.finishedAt >= shipCutoffStr || owedTo.has(s.id));
   if (keptShipments.length !== state.shipments.length) updateShipments(keptShipments);
+  pruneOrphanCart();
+}
 
+function pruneOrphanCart() {
   // Orphaned cart lines: a leftover unsent line whose item was deleted before
   // this cleanup existed. Invisible in the cart list (grouping requires a
   // real item), yet still counted in the pickup-locations summary — showing
@@ -4373,6 +4392,12 @@ function onModalClick(e) {
   const btn = t.closest('button');
   if (btn && btn.hasAttribute('data-close-modal')) { closeModal(); return; }
   if (btn && handleQuoteModalClick(btn)) return;
+  if (btn && btn.hasAttribute('data-toggle-old-finished')) {
+    const page = document.getElementById('modalPage'); const top = page ? page.scrollTop : 0;
+    state.showOldFinished = !state.showOldFinished; renderModal();
+    const p2 = document.getElementById('modalPage'); if (p2) p2.scrollTop = top;
+    return;
+  }
   if (btn && btn.hasAttribute('data-pick-confirm')) { confirmShipmentPicker(); return; }
   if (btn && btn.dataset.pickFixBtn) {
     const [ei, what] = btn.dataset.pickFixBtn.split('|');
