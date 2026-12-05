@@ -1039,7 +1039,10 @@ function deleteWarehouse(id) {
      <key>/<recordId>  one document per record for the big lists (items,
                        orders, shipments…), field j = the record as JSON
      kv/_order_<key>   the list's order (record ids), so removing or adding one
-                       record doesn't rewrite all the others
+                       record doesn't rewrite all the others. Not used for orders,
+                       which are kept in date order instead.
+   Orders also carry d (their date) and i (item ids) so the phone can load
+   only the last 90 days at open, and fetch older ones for one item on demand.
      kv/<key>          one document per small setting, field j = JSON value
      kv/_meta          last save time; its presence means "the cloud has data"
    Only changed records are written, so a save is a few small writes, not 3 MB.
@@ -1061,7 +1064,9 @@ const cloud = {
   lastSyncedAt: null,
   lastRefreshAt: 0,
   editSeq: 0,
+  schema: 1,        // 2 = orders carry d/i (recent-only loading). Read from kv/_meta.
 };
+const CLOUD_SCHEMA = 2;
 
 function cloudGetConfig() {
   try { return JSON.parse(readLS(CLOUD_CONFIG_KEY) || 'null'); } catch (e) { return null; }
@@ -1111,7 +1116,7 @@ function cloudKvDoc(key) { return cloud.fb.fs.doc(cloud.db, 'users', cloud.user.
 
 // A list of records -> {docs: Map(docId -> j), order: j of the id list}.
 function cloudRecordDocs(arr) {
-  const docs = new Map(), ids = [];
+  const docs = new Map(), ids = [], recs = new Map();
   (Array.isArray(arr) ? arr : []).forEach((r, i) => {
     let id = (r && r.id != null && r.id !== '') ? String(r.id) : '_i' + i;
     id = id.replace(/\//g, '_');
@@ -1119,9 +1124,26 @@ function cloudRecordDocs(arr) {
     let uniq = id, n = 2;
     while (docs.has(uniq)) uniq = id + '~' + n++;
     docs.set(uniq, JSON.stringify(r === undefined ? null : r));
+    recs.set(uniq, r);
     ids.push(uniq);
   });
-  return { docs, order: JSON.stringify(ids) };
+  return { docs, recs, order: JSON.stringify(ids) };
+}
+// Same day the 90-day clean-up used: pickup date, else the day it was sent.
+function orderDay(o) {
+  if (o && o.expectedDate) return o.expectedDate;
+  return o && o.placedAt ? toLocalDateStr(new Date(o.placedAt)) : todayStr();
+}
+function cloudOrderFields(j, o) {
+  return { j, d: orderDay(o), i: [...new Set(((o && o.items) || []).map((l) => l.itemId).filter(Boolean))] };
+}
+function cloudRecentCutoff() {
+  const d = new Date(); d.setDate(d.getDate() - ORDER_RETENTION_DAYS);
+  return toLocalDateStr(d);
+}
+// Orders are kept in the order they were sent.
+function sortOrders(arr) {
+  return arr.sort((a, b) => String(a.placedAt || '').localeCompare(String(b.placedAt || '')) || String(a.id).localeCompare(String(b.id)));
 }
 function cloudSameList(a, b) {
   if (!a || !b || a.order !== b.order || a.docs.size !== b.docs.size) return false;
@@ -1134,17 +1156,30 @@ async function cloudReadAll(source) {
   const F = cloud.fb.fs;
   const get = source === 'cache' ? F.getDocsFromCache : F.getDocsFromServer;
   const data = {}, known = {}, lists = {}, orders = {};
-  let hasData = false, savedAt = null, logo = null;
-  await Promise.all(RECORD_KEYS.map(async (key) => {
-    const snap = await get(cloudColl(key));
-    const m = new Map();
-    snap.forEach((d) => m.set(d.id, d.data().j));
-    lists[key] = m;
-  }));
+  let hasData = false, savedAt = null, logo = null, schema = 1, ordersMissingFields = false;
   const kv = await get(F.collection(cloud.db, 'users', cloud.user.uid, 'kv'));
   kv.forEach((d) => {
+    if (d.id !== '_meta') return;
+    hasData = true;
+    try { const m = JSON.parse(d.data().j); savedAt = m.savedAt; schema = Number(m.v) || 1; } catch (e) { /* ignore */ }
+  });
+  const recentOnly = schema >= 2;
+  await Promise.all(RECORD_KEYS.map(async (key) => {
+    const ref = (key === 'orders' && recentOnly)
+      ? F.query(cloudColl(key), F.where('d', '>=', cloudRecentCutoff()))
+      : cloudColl(key);
+    const snap = await get(ref);
+    const m = new Map();
+    snap.forEach((d) => {
+      const v = d.data();
+      if (key === 'orders' && v.d == null) ordersMissingFields = true;
+      m.set(d.id, v.j);
+    });
+    lists[key] = m;
+  }));
+  kv.forEach((d) => {
     const j = d.data().j;
-    if (d.id === '_meta') { hasData = true; try { savedAt = JSON.parse(j).savedAt; } catch (e) { /* ignore */ } return; }
+    if (d.id === '_meta') return;
     if (d.id.startsWith('_order_')) { orders[d.id.slice(7)] = j; return; }
     if (d.id === '_companyLogo') { known._companyLogo = j; try { logo = JSON.parse(j); } catch (e) { /* ignore */ } return; }
     known[d.id] = j;
@@ -1156,16 +1191,17 @@ async function cloudReadAll(source) {
     let ids = [];
     try { ids = JSON.parse(orders[key] || '[]'); } catch (e) { ids = []; }
     const seen = new Set();
-    const ordered = ids.filter((id) => m.has(id) && !seen.has(id) && seen.add(id));
+    const ordered = key === 'orders' ? [...m.keys()] : ids.filter((id) => m.has(id) && !seen.has(id) && seen.add(id));
     // Anything missing from the order list (shouldn't happen) still shows, at the end.
-    [...m.keys()].filter((id) => !seen.has(id)).sort().forEach((id) => ordered.push(id));
+    if (key !== 'orders') [...m.keys()].filter((id) => !seen.has(id)).sort().forEach((id) => ordered.push(id));
     data[key] = [];
     ordered.forEach((id) => {
       try { data[key].push(JSON.parse(m.get(id))); } catch (e) { console.error('bad cloud record', key, id); }
     });
-    known[key] = { docs: m, order: orders[key] || '[]' };
+    if (key === 'orders') sortOrders(data[key]);
+    known[key] = { docs: m, order: key === 'orders' ? null : (orders[key] || '[]') };
   });
-  return { data, known, hasData, savedAt };
+  return { data, known, hasData, savedAt, schema, ordersMissingFields };
 }
 
 function cloudApplyToState(data) {
@@ -1191,9 +1227,16 @@ function cloudFlush() {
     if (RECORD_KEYS.includes(key)) {
       const next = cloudRecordDocs(value);
       const prev = cloud.known[key] && cloud.known[key].docs ? cloud.known[key] : { docs: new Map(), order: null };
-      next.docs.forEach((j, id) => { if (prev.docs.get(id) !== j) ops.push(['set', F.doc(cloudColl(key), id), { j }]); });
+      const isOrders = key === 'orders';
+      next.docs.forEach((j, id) => {
+        if (prev.docs.get(id) !== j) ops.push(['set', F.doc(cloudColl(key), id), isOrders ? cloudOrderFields(j, next.recs.get(id)) : { j }]);
+      });
+      // Only records loaded on this phone can be deleted: older orders that
+      // were never loaded are left alone.
       prev.docs.forEach((_, id) => { if (!next.docs.has(id)) ops.push(['del', F.doc(cloudColl(key), id)]); });
-      if (prev.order !== next.order) ops.push(['set', cloudKvDoc('_order_' + key), { j: next.order }]);
+      if (isOrders) next.order = null;
+      else if (prev.order !== next.order) ops.push(['set', cloudKvDoc('_order_' + key), { j: next.order }]);
+      next.recs = null;
       cloud.known[key] = next;
     } else if (key === 'company') {
       // The logo (an image, up to a few hundred KB) is its own document, so
@@ -1209,7 +1252,7 @@ function cloudFlush() {
   });
   cloud.dirty = {};
   if (!ops.length) return Promise.resolve();
-  ops.push(['set', cloudKvDoc('_meta'), { j: JSON.stringify({ savedAt: new Date().toISOString(), v: 1 }) }]);
+  ops.push(['set', cloudKvDoc('_meta'), { j: JSON.stringify({ savedAt: new Date().toISOString(), v: cloud.schema }) }]);
   const commits = [];
   for (let i = 0; i < ops.length; i += CLOUD_BATCH_MAX) {
     const b = F.writeBatch(cloud.db);
@@ -1263,6 +1306,58 @@ async function cloudBackgroundRefresh(force) {
   showToast('Updated with changes from the cloud.');
 }
 
+// One-time: give every order its date (d) and item ids (i) so later opens
+// can load just the last 90 days. Runs quietly after the app has opened.
+async function cloudMigrateOrders() {
+  if (!cloud.user || cloud.migrating) return;
+  cloud.migrating = true;
+  try {
+    const F = cloud.fb.fs;
+    const snap = await F.getDocs(cloudColl('orders')); // all of them, old ones included
+    const writes = [];
+    snap.forEach((d) => {
+      const v = d.data();
+      if (v.d != null && Array.isArray(v.i)) return;
+      let o = null;
+      try { o = JSON.parse(v.j); } catch (e) { return; }
+      const f = cloudOrderFields(v.j, o);
+      writes.push([d.ref || F.doc(cloudColl('orders'), d.id), { d: f.d, i: f.i }]);
+    });
+    for (let i = 0; i < writes.length; i += CLOUD_BATCH_MAX) {
+      const b = F.writeBatch(cloud.db);
+      // merge: only adds d/i, never overwrites an order edited meanwhile
+      writes.slice(i, i + CLOUD_BATCH_MAX).forEach(([ref, f]) => b.set(ref, f, { merge: true }));
+      await b.commit();
+    }
+    cloud.schema = CLOUD_SCHEMA;
+    const b = F.writeBatch(cloud.db);
+    b.delete(cloudKvDoc('_order_orders')); // orders no longer use an order list
+    b.set(cloudKvDoc('_meta'), { j: JSON.stringify({ savedAt: new Date().toISOString(), v: cloud.schema }) });
+    await b.commit();
+  } catch (e) {
+    console.warn('order update will retry next open', e);
+  } finally { cloud.migrating = false; }
+}
+
+// Purchase details: orders older than 90 days for one item, fetched when asked.
+async function cloudOlderPurchases(itemId) {
+  const F = cloud.fb.fs;
+  const snap = await F.getDocs(F.query(cloudColl('orders'), F.where('i', 'array-contains', itemId)));
+  const loaded = new Set(state.orders.map((o) => o.id));
+  const rows = [];
+  snap.forEach((d) => {
+    let o; try { o = JSON.parse(d.data().j); } catch (e) { return; }
+    if (!o || loaded.has(o.id)) return;
+    (o.items || []).forEach((l) => {
+      if (l.itemId === itemId && Number(l.price) > 0) {
+        rows.push({ date: o.expectedDate || (o.placedAt || '').slice(0, 10), sortKey: o.placedAt || o.expectedDate || '',
+          source: o.supplierName || '', qty: l.qty, price: Number(l.price), kind: 'order', old: true });
+      }
+    });
+  });
+  return rows.sort((a, b) => (b.sortKey || '').localeCompare(a.sortKey || ''));
+}
+
 /* ---------- boot ---------- */
 function bootMessage(html) {
   document.getElementById('mainContent').innerHTML = `<div style="padding:24px 4px;">${html}</div>`;
@@ -1279,6 +1374,8 @@ async function cloudBoot() {
   if (!res || !res.hasData) res = await cloudReadAll('server'); // first open on this phone
   cloudApplyToState(res.data);
   cloud.known = res.known;
+  cloud.schema = res.schema || 1;
+  if (cloud.schema < CLOUD_SCHEMA || res.ordersMissingFields) setTimeout(cloudMigrateOrders, 2500);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') cloudBackgroundRefresh(false); });
   setTimeout(() => cloudBackgroundRefresh(true), 1500);
   return 'ok';
@@ -1424,10 +1521,13 @@ async function cloudConnect() {
     }
     say('Uploading your data… keep the app open.');
     cloud.known = res.known;
+    if (!res.hasData) cloud.schema = CLOUD_SCHEMA; // fresh upload is already in the new format
+    else cloud.schema = res.schema || 1;
     PERSIST_KEYS.forEach((k) => { cloud.dirty[k] = state[k]; });
     await cloudFlush();
     const check = await cloudReadAll('server');
-    if ((check.data.items || []).length !== state.items.length || (check.data.orders || []).length !== state.orders.length) {
+    const recentCount = cloud.schema >= 2 ? state.orders.filter((o) => orderDay(o) >= cloudRecentCutoff()).length : state.orders.length;
+    if ((check.data.items || []).length !== state.items.length || (check.data.orders || []).length < recentCount) {
       throw new Error('Upload check failed — counts in the cloud don\'t match this phone.');
     }
     writeLS(CLOUD_MODE_KEY, 'cloud');
@@ -4121,21 +4221,30 @@ function setCartPrice(lineId, price) {
 function renderPurchaseDetails(p) {
   const item = state.items.find((i) => i.id === p.itemId);
   if (!item) return '';
-  const rows = purchaseDetailsForItem(item);
+  const older = Array.isArray(p.older) ? p.older.slice(0, 30) : [];
+  const rows = purchaseDetailsForItem(item).concat(older);
   const unitStr = item.unit ? ' ' + escapeHtml(item.unit) : '';
+  const thisYear = String(new Date().getFullYear());
+  const dateCell = (r) => (r.old && r.date && r.date.slice(0, 4) !== thisYear ? `${shortDate(r.date)}/${r.date.slice(2, 4)}` : shortDate(r.date));
+  const olderCtl = !CLOUD_MODE ? ''
+    : p.older === 'loading' ? '<p class="text-xs muted" style="margin-top:10px;">Fetching older purchases…</p>'
+    : typeof p.older === 'string' ? `<p class="text-xs" style="margin-top:10px;color:var(--red-text);">${escapeHtml(p.older)}</p><button data-load-older-purchases class="btn btn-ghost btn-sm" style="margin-top:6px;">Try again</button>`
+    : Array.isArray(p.older) ? `<p class="text-xs muted" style="margin-top:10px;">${p.older.length ? `Showing ${older.length} older purchase${older.length === 1 ? '' : 's'} (over 90 days)${p.older.length > older.length ? `, latest ${older.length} of ${p.older.length}` : ''}.` : 'No older purchases with a price.'}</p>`
+    : '<button data-load-older-purchases class="btn btn-ghost btn-sm" style="margin-top:10px;">Show older purchases (over 90 days)</button>';
   const body = rows.length
     ? `<table class="cost-table">
         <thead><tr><th>Date</th><th>From</th><th class="num">Qty</th><th class="num">Cost</th></tr></thead>
-        <tbody>${rows.map((r) => `
-          <tr>
-            <td style="white-space:nowrap;">${shortDate(r.date)}</td>
+        <tbody>${rows.map((r, idx) => `
+          <tr${r.old && (idx === 0 || !rows[idx - 1].old) ? ' style="border-top:2px solid var(--border);"' : ''}>
+            <td style="white-space:nowrap;">${dateCell(r)}</td>
             <td>${escapeHtml(r.source)}${r.kind === 'stock' ? ' <span class="tag" style="background:var(--green);color:var(--forest);">In stock</span>' : ''}</td>
             <td class="num">${r.qty}${unitStr}</td>
             <td class="num">${r.price != null ? fmtMoney(r.price) : '<span class="faint">—</span>'}${r.rentMonths ? `<div style="font-size:10px;color:var(--amber-strong);">incl. +${fmtMoney(r.rentMonths * RENT_PER_MONTH)} rent</div>` : ''}</td>
           </tr>`).join('')}</tbody>
       </table>
+      ${olderCtl}
       <p class="hint" style="margin-top:10px;">Latest 10. Orders show the price typed in the cart when sent. "In stock" rows are landed shipments from Runway: quantity not yet drawn down by orders, and cost including $0.50 per month past rent-free.</p>`
-    : `<p class="text-sm muted" style="padding:12px 0;">No purchase prices yet. Tap an item's name in the Cart to enter its price before sending.</p>`;
+    : `<p class="text-sm muted" style="padding:12px 0;">No purchase prices in the last 90 days. Tap an item's name in the Cart to enter its price before sending.</p>${olderCtl}`;
   return `
     <div class="popup-backdrop" data-popup-backdrop>
       <div class="popup-sheet">
@@ -4158,6 +4267,14 @@ function onPopupClick(e) {
   const btn = e.target.closest('button');
   if (!btn) return;
   if (btn.hasAttribute('data-close-popup')) { closePopup(); return; }
+  if (btn.hasAttribute('data-load-older-purchases') && p.type === 'purchases') {
+    p.older = 'loading'; renderPopup();
+    cloudOlderPurchases(p.itemId)
+      .then((rows) => { p.older = rows; })
+      .catch((err) => { p.older = navigator.onLine === false ? 'Needs internet to fetch older purchases.' : 'Couldn\'t fetch: ' + cloudErrorText(err); })
+      .finally(() => { if (state.popup === p) renderPopup(); });
+    return;
+  }
   if (handleQuotePopupClick(btn, p)) return;
   if (p.type === 'sendAs') {
     if (btn.dataset.sendAsPick != null) { saveSendAs(p.lineId, btn.dataset.sendAsPick); closePopup(); renderTab(); return; }
