@@ -463,6 +463,7 @@ function saveJSONDebounced(key, value) {
 }
 
 function flushAllWrites() {
+  if (typeof quoteTextDirty !== 'undefined' && quoteTextDirty.size) saveQuoteText();
   Object.keys(writeTimers).forEach((key) => {
     clearTimeout(writeTimers[key]);
     if (key in pendingWrites) {
@@ -1133,7 +1134,7 @@ async function cloudReadAll(source) {
   const F = cloud.fb.fs;
   const get = source === 'cache' ? F.getDocsFromCache : F.getDocsFromServer;
   const data = {}, known = {}, lists = {}, orders = {};
-  let hasData = false, savedAt = null;
+  let hasData = false, savedAt = null, logo = null;
   await Promise.all(RECORD_KEYS.map(async (key) => {
     const snap = await get(cloudColl(key));
     const m = new Map();
@@ -1145,9 +1146,11 @@ async function cloudReadAll(source) {
     const j = d.data().j;
     if (d.id === '_meta') { hasData = true; try { savedAt = JSON.parse(j).savedAt; } catch (e) { /* ignore */ } return; }
     if (d.id.startsWith('_order_')) { orders[d.id.slice(7)] = j; return; }
+    if (d.id === '_companyLogo') { known._companyLogo = j; try { logo = JSON.parse(j); } catch (e) { /* ignore */ } return; }
     known[d.id] = j;
     try { data[d.id] = JSON.parse(j); } catch (e) { console.error('bad cloud setting', d.id); }
   });
+  if (logo != null) data.company = { ...(data.company || {}), logo };
   RECORD_KEYS.forEach((key) => {
     const m = lists[key];
     let ids = [];
@@ -1192,6 +1195,13 @@ function cloudFlush() {
       prev.docs.forEach((_, id) => { if (!next.docs.has(id)) ops.push(['del', F.doc(cloudColl(key), id)]); });
       if (prev.order !== next.order) ops.push(['set', cloudKvDoc('_order_' + key), { j: next.order }]);
       cloud.known[key] = next;
+    } else if (key === 'company') {
+      // The logo (an image, up to a few hundred KB) is its own document, so
+      // editing the phone number doesn't re-upload the picture.
+      const { logo, ...rest } = (value && typeof value === 'object') ? value : {};
+      const j = JSON.stringify(rest), lj = JSON.stringify(logo || '');
+      if (cloud.known.company !== j) { ops.push(['set', cloudKvDoc('company'), { j }]); cloud.known.company = j; }
+      if (cloud.known._companyLogo !== lj) { ops.push(['set', cloudKvDoc('_companyLogo'), { j: lj }]); cloud.known._companyLogo = lj; }
     } else {
       const j = JSON.stringify(value === undefined ? null : value);
       if (cloud.known[key] !== j) { ops.push(['set', cloudKvDoc(key), { j }]); cloud.known[key] = j; }
@@ -1241,9 +1251,10 @@ async function cloudBackgroundRefresh(force) {
   renderCloudStatus();
   if (cloud.editSeq !== seq || cloud.pending || Object.keys(cloud.dirty).length || Object.keys(pendingWrites).length) return;
   if (state.modal || state.popup) return;
-  const changed = PERSIST_KEYS.some((k) => (RECORD_KEYS.includes(k)
-    ? !cloudSameList(cloud.known[k], res.known[k])
-    : cloud.known[k] !== res.known[k]));
+  const changed = cloud.known._companyLogo !== res.known._companyLogo
+    || PERSIST_KEYS.some((k) => (RECORD_KEYS.includes(k)
+      ? !cloudSameList(cloud.known[k], res.known[k])
+      : cloud.known[k] !== res.known[k]));
   if (!changed) return;
   cloudApplyToState(res.data);
   cloud.known = res.known;
@@ -5354,19 +5365,27 @@ function handleQuoteMainClick(btn) {
 }
 function handleQuoteMainInput(t) {
   if (t.id === 'quoteSearch') { trackSearchScroll('quote', state.quoteSearch, t.value); state.quoteSearch = t.value; rerenderQuoteList(); return true; }
-  if (t.dataset && t.dataset.company) { state.company = { ...state.company, [t.dataset.company]: t.value }; persist('company'); return true; }
+  // Typing only updates memory; the save happens when you leave the box
+  // (the 'change' event) or the app goes to the background — not per keystroke.
+  if (t.dataset && t.dataset.company) { state.company = { ...state.company, [t.dataset.company]: t.value }; quoteTextDirty.add('company'); return true; }
   for (const [k, key] of [['qcat', 'quoteCats'], ['qcut', 'quoteCuts']]) {
     const idN = t.getAttribute && t.getAttribute(`data-${k}-name`);
     const idE = t.getAttribute && t.getAttribute(`data-${k}-en`);
     if (idN || idE) {
       state[key] = state[key].map((x) => (x.id === (idN || idE) ? { ...x, [idN ? 'name' : 'nameEn']: t.value } : x));
-      persist(key);
+      quoteTextDirty.add(key);
       return true;
     }
   }
   return false;
 }
+const quoteTextDirty = new Set();
+function saveQuoteText() {
+  quoteTextDirty.forEach((key) => persist(key));
+  quoteTextDirty.clear();
+}
 function handleQuoteMainChange(t) {
+  if (t.dataset && (t.dataset.company || [...t.attributes].some((a) => /^data-q(cat|cut)-(name|en)$/.test(a.name)))) { saveQuoteText(); return true; }
   if (t.id === 'quoteCatFilter') { state.quoteCatFilter = t.value; renderTab(); return true; }
   if (t.id === 'qLogoInput') {
     const file = t.files && t.files[0];
