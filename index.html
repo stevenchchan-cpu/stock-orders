@@ -53,7 +53,7 @@
   .btn-whatsapp { background:var(--whatsapp); color:#fff; }
   .btn-cancel { background:var(--tint); color:var(--muted); }
 
-  input[type=text],input[type=number],input[type=tel],input[type=date],input[type=search],select,textarea {
+  input[type=text],input[type=email],input[type=password],input[type=number],input[type=tel],input[type=date],input[type=search],select,textarea {
     width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--border); background:var(--cream); color:var(--ink);
   }
   textarea { resize:vertical; }
@@ -386,7 +386,19 @@ const STORAGE_PREFIX = 'stockOrderApp:';
 const pendingWrites = {};
 const writeTimers = {};
 
+/* Cloud mode (Firebase) is switched on per phone in Setup → Cloud sync.
+   These two settings live outside STORAGE_PREFIX so they're never mistaken for data. */
+const CLOUD_MODE_KEY = 'stockOrderApp_storageMode';   // 'cloud' | anything else = phone only
+const CLOUD_CONFIG_KEY = 'stockOrderApp_cloudConfig'; // the firebaseConfig block, phone only, never in code
+function readLS(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+function writeLS(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); return true; } catch (e) { return false; } }
+const CLOUD_MODE = readLS(CLOUD_MODE_KEY) === 'cloud';
+// Every state key that is saved. Export/Import and the cloud copy both use this list.
+const PERSIST_KEYS = ['suppliers', 'items', 'cart', 'orders', 'warehouses', 'shipments', 'quoteLines',
+  'quoteCats', 'quoteCuts', 'company', 'quoteSetupHidden', 'quoteLang', 'quoteRent'];
+
 function loadJSON(key, fallback) {
+  if (CLOUD_MODE) return fallback; // filled in from the cloud by cloudBoot() before anything renders
   try {
     const raw = localStorage.getItem(STORAGE_PREFIX + key);
     return raw ? JSON.parse(raw) : fallback;
@@ -396,11 +408,19 @@ function loadJSON(key, fallback) {
   }
 }
 
+let localSaveWarned = false;
 function saveJSONNow(key, value) {
+  if (CLOUD_MODE) { cloudQueueSave(key, value); return; }
   try {
     localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value));
   } catch (e) {
     console.error('save failed', key, e);
+    // Used to fail silently. Phone storage is full (Safari allows ~5 MB) — say so.
+    if (!localSaveWarned) {
+      localSaveWarned = true;
+      setTimeout(() => { localSaveWarned = false; }, 15000);
+      showToast("⚠️ Couldn't save — phone storage is full. Export a backup now, then switch to Cloud sync in Setup.");
+    }
   }
 }
 
@@ -422,9 +442,11 @@ function flushAllWrites() {
       delete pendingWrites[key];
     }
   });
+  if (CLOUD_MODE) cloudFlush();
 }
 window.addEventListener('beforeunload', flushAllWrites);
 window.addEventListener('pagehide', flushAllWrites);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushAllWrites(); });
 
 /* ============================================================
    STATE — a single global object. Renders are targeted (see render* functions)
@@ -461,6 +483,7 @@ const state = {
   onlyOrderedForDate: false,
   showWarehouses: false,
   showBackup: false,
+  showCloud: false,
   showSuppliers: false,
   selectedWarehousesForDriverMsg: [],
   stockSearch: '',
@@ -973,6 +996,438 @@ function deleteWarehouse(id) {
     return rest;
   }));
   closeModal();
+}
+
+/* ============================================================
+   CLOUD SYNC (Firebase Firestore) — optional, per phone.
+   Phone-only mode (the default) is untouched: data stays in localStorage.
+   In cloud mode nothing goes to localStorage. Firestore keeps its own copy on
+   the phone (IndexedDB, no 5 MB cap), so the app opens and saves offline, and
+   uploads in the background when there's signal.
+
+   Layout under users/{uid}/ (the security rule only lets that user in):
+     <key>/<recordId>  one document per record for the big lists (items,
+                       orders, shipments…), field j = the record as JSON
+     kv/_order_<key>   the list's order (record ids), so removing or adding one
+                       record doesn't rewrite all the others
+     kv/<key>          one document per small setting, field j = JSON value
+     kv/_meta          last save time; its presence means "the cloud has data"
+   Only changed records are written, so a save is a few small writes, not 3 MB.
+   The Firebase settings, email and password are typed in on the phone —
+   nothing business-specific is in this public code.
+   ============================================================ */
+const FB_VERSION = '12.11.0';
+const FB_BASE = `https://www.gstatic.com/firebasejs/${FB_VERSION}/`;
+const RECORD_KEYS = ['suppliers', 'items', 'cart', 'orders', 'warehouses', 'shipments', 'quoteLines'];
+const CLOUD_BATCH_MAX = 450; // Firestore allows 500 writes per batch
+
+const cloud = {
+  fb: null, auth: null, db: null, user: null,
+  known: {},        // what the cloud holds: key -> {docs: Map(docId -> j), order: j} for lists, or j for settings
+  dirty: {},        // key -> latest value waiting to be written
+  timer: null,
+  pending: 0,       // batches written on the phone but not yet confirmed by the server
+  lastError: '',
+  lastSyncedAt: null,
+  lastRefreshAt: 0,
+  editSeq: 0,
+};
+
+function cloudGetConfig() {
+  try { return JSON.parse(readLS(CLOUD_CONFIG_KEY) || 'null'); } catch (e) { return null; }
+}
+
+// Accepts the block Firebase shows (`const firebaseConfig = { apiKey: "…", … };`) or plain JSON.
+function parseFirebaseConfig(text) {
+  const out = {};
+  ['apiKey', 'authDomain', 'projectId', 'storageBucket', 'messagingSenderId', 'appId'].forEach((k) => {
+    const m = String(text || '').match(new RegExp(k + '["\']?\\s*:\\s*["\']([^"\']+)["\']'));
+    if (m) out[k] = m[1].trim();
+  });
+  if (!out.apiKey || !out.projectId || !out.appId) return null;
+  if (!out.authDomain) out.authDomain = out.projectId + '.firebaseapp.com';
+  return out;
+}
+
+async function cloudLoadSdk() {
+  if (cloud.fb) return cloud.fb;
+  const [app, auth, fs] = await Promise.all([
+    import(FB_BASE + 'firebase-app.js'),
+    import(FB_BASE + 'firebase-auth.js'),
+    import(FB_BASE + 'firebase-firestore.js'),
+  ]);
+  cloud.fb = { app, auth, fs };
+  return cloud.fb;
+}
+
+// Starts Firebase and resolves with the signed-in user (null if signed out).
+// Works offline: the sign-in is remembered on the phone.
+async function cloudInit(config) {
+  const { app: A, auth: Au, fs: F } = await cloudLoadSdk();
+  if (!cloud.db) {
+    const app = A.getApps().length ? A.getApp() : A.initializeApp(config);
+    cloud.auth = Au.getAuth(app);
+    try { cloud.db = F.initializeFirestore(app, { localCache: F.persistentLocalCache() }); }
+    catch (e) { console.warn('offline cache unavailable', e); cloud.db = F.getFirestore(app); }
+  }
+  cloud.user = await new Promise((resolve) => {
+    const stop = Au.onAuthStateChanged(cloud.auth, (u) => { stop(); resolve(u); });
+  });
+  return cloud.user;
+}
+
+function cloudColl(key) { return cloud.fb.fs.collection(cloud.db, 'users', cloud.user.uid, key); }
+function cloudKvDoc(key) { return cloud.fb.fs.doc(cloud.db, 'users', cloud.user.uid, 'kv', key); }
+
+// A list of records -> {docs: Map(docId -> j), order: j of the id list}.
+function cloudRecordDocs(arr) {
+  const docs = new Map(), ids = [];
+  (Array.isArray(arr) ? arr : []).forEach((r, i) => {
+    let id = (r && r.id != null && r.id !== '') ? String(r.id) : '_i' + i;
+    id = id.replace(/\//g, '_');
+    if (id === '.' || id === '..' || /^__.*__$/.test(id)) id = '_' + id;
+    let uniq = id, n = 2;
+    while (docs.has(uniq)) uniq = id + '~' + n++;
+    docs.set(uniq, JSON.stringify(r === undefined ? null : r));
+    ids.push(uniq);
+  });
+  return { docs, order: JSON.stringify(ids) };
+}
+function cloudSameList(a, b) {
+  if (!a || !b || a.order !== b.order || a.docs.size !== b.docs.size) return false;
+  for (const [k, v] of a.docs) if (b.docs.get(k) !== v) return false;
+  return true;
+}
+
+// Reads everything. source: 'cache' (this phone's copy) or 'server'.
+async function cloudReadAll(source) {
+  const F = cloud.fb.fs;
+  const get = source === 'cache' ? F.getDocsFromCache : F.getDocsFromServer;
+  const data = {}, known = {}, lists = {}, orders = {};
+  let hasData = false, savedAt = null;
+  await Promise.all(RECORD_KEYS.map(async (key) => {
+    const snap = await get(cloudColl(key));
+    const m = new Map();
+    snap.forEach((d) => m.set(d.id, d.data().j));
+    lists[key] = m;
+  }));
+  const kv = await get(F.collection(cloud.db, 'users', cloud.user.uid, 'kv'));
+  kv.forEach((d) => {
+    const j = d.data().j;
+    if (d.id === '_meta') { hasData = true; try { savedAt = JSON.parse(j).savedAt; } catch (e) { /* ignore */ } return; }
+    if (d.id.startsWith('_order_')) { orders[d.id.slice(7)] = j; return; }
+    known[d.id] = j;
+    try { data[d.id] = JSON.parse(j); } catch (e) { console.error('bad cloud setting', d.id); }
+  });
+  RECORD_KEYS.forEach((key) => {
+    const m = lists[key];
+    let ids = [];
+    try { ids = JSON.parse(orders[key] || '[]'); } catch (e) { ids = []; }
+    const seen = new Set();
+    const ordered = ids.filter((id) => m.has(id) && !seen.has(id) && seen.add(id));
+    // Anything missing from the order list (shouldn't happen) still shows, at the end.
+    [...m.keys()].filter((id) => !seen.has(id)).sort().forEach((id) => ordered.push(id));
+    data[key] = [];
+    ordered.forEach((id) => {
+      try { data[key].push(JSON.parse(m.get(id))); } catch (e) { console.error('bad cloud record', key, id); }
+    });
+    known[key] = { docs: m, order: orders[key] || '[]' };
+  });
+  return { data, known, hasData, savedAt };
+}
+
+function cloudApplyToState(data) {
+  PERSIST_KEYS.forEach((k) => { if (k in data) state[k] = data[k]; });
+}
+
+function cloudQueueSave(key, value) {
+  cloud.dirty[key] = value;
+  cloud.editSeq++;
+  clearTimeout(cloud.timer);
+  cloud.timer = setTimeout(cloudFlush, 50); // short: groups an order + its batch drawdowns into one write
+}
+
+// Writes whatever changed. Returns a promise that settles when the server has it
+// (stays pending while offline — the change is already safe on the phone).
+function cloudFlush() {
+  clearTimeout(cloud.timer); cloud.timer = null;
+  if (!cloud.user || !cloud.db) return Promise.resolve();
+  const F = cloud.fb.fs;
+  const ops = [];
+  Object.keys(cloud.dirty).forEach((key) => {
+    const value = cloud.dirty[key];
+    if (RECORD_KEYS.includes(key)) {
+      const next = cloudRecordDocs(value);
+      const prev = cloud.known[key] && cloud.known[key].docs ? cloud.known[key] : { docs: new Map(), order: null };
+      next.docs.forEach((j, id) => { if (prev.docs.get(id) !== j) ops.push(['set', F.doc(cloudColl(key), id), { j }]); });
+      prev.docs.forEach((_, id) => { if (!next.docs.has(id)) ops.push(['del', F.doc(cloudColl(key), id)]); });
+      if (prev.order !== next.order) ops.push(['set', cloudKvDoc('_order_' + key), { j: next.order }]);
+      cloud.known[key] = next;
+    } else {
+      const j = JSON.stringify(value === undefined ? null : value);
+      if (cloud.known[key] !== j) { ops.push(['set', cloudKvDoc(key), { j }]); cloud.known[key] = j; }
+    }
+  });
+  cloud.dirty = {};
+  if (!ops.length) return Promise.resolve();
+  ops.push(['set', cloudKvDoc('_meta'), { j: JSON.stringify({ savedAt: new Date().toISOString(), v: 1 }) }]);
+  const commits = [];
+  for (let i = 0; i < ops.length; i += CLOUD_BATCH_MAX) {
+    const b = F.writeBatch(cloud.db);
+    ops.slice(i, i + CLOUD_BATCH_MAX).forEach(([t, ref, d]) => (t === 'set' ? b.set(ref, d) : b.delete(ref)));
+    cloud.pending++;
+    commits.push(b.commit()
+      .then(() => { cloud.lastSyncedAt = new Date(); cloud.lastError = ''; })
+      .catch((e) => {
+        cloud.lastError = (e && (e.code || e.message)) || String(e);
+        // What the cloud holds is now uncertain: re-send everything on the next save.
+        cloud.known = {};
+        showToast('⚠️ Cloud save failed (' + cloud.lastError + '). Tap Sync now in Setup.');
+        throw e;
+      })
+      .finally(() => { cloud.pending--; renderCloudStatus(); }));
+  }
+  renderCloudStatus();
+  return Promise.all(commits);
+}
+
+// Re-sends the whole state (used by "Sync now" and after a failed save).
+// Only records that differ from the server are written.
+async function cloudPushAll() {
+  const res = await cloudReadAll('server');
+  cloud.known = res.known;
+  PERSIST_KEYS.forEach((k) => { cloud.dirty[k] = state[k]; });
+  return cloudFlush();
+}
+
+// Picks up changes made on another phone. Skipped while you're editing.
+async function cloudBackgroundRefresh(force) {
+  if (!cloud.user) return;
+  if (!force && Date.now() - cloud.lastRefreshAt < 30000) return;
+  cloud.lastRefreshAt = Date.now();
+  const seq = cloud.editSeq;
+  let res;
+  try { res = await cloudReadAll('server'); } catch (e) { return; } // offline: fine
+  cloud.lastSyncedAt = cloud.pending ? cloud.lastSyncedAt : new Date();
+  renderCloudStatus();
+  if (cloud.editSeq !== seq || cloud.pending || Object.keys(cloud.dirty).length || Object.keys(pendingWrites).length) return;
+  if (state.modal || state.popup) return;
+  const changed = PERSIST_KEYS.some((k) => (RECORD_KEYS.includes(k)
+    ? !cloudSameList(cloud.known[k], res.known[k])
+    : cloud.known[k] !== res.known[k]));
+  if (!changed) return;
+  cloudApplyToState(res.data);
+  cloud.known = res.known;
+  ensureQuoteDefaults();
+  renderTab();
+  showToast('Updated with changes from the cloud.');
+}
+
+/* ---------- boot ---------- */
+function bootMessage(html) {
+  document.getElementById('mainContent').innerHTML = `<div style="padding:24px 4px;">${html}</div>`;
+}
+
+async function cloudBoot() {
+  bootMessage('<div class="card"><div class="text-sm muted">Loading your data…</div></div>');
+  const cfg = cloudGetConfig();
+  if (!cfg) throw new Error('No Firebase settings saved on this phone.');
+  const user = await cloudInit(cfg);
+  if (!user) return 'signin';
+  let res = null;
+  try { res = await cloudReadAll('cache'); } catch (e) { res = null; }
+  if (!res || !res.hasData) res = await cloudReadAll('server'); // first open on this phone
+  cloudApplyToState(res.data);
+  cloud.known = res.known;
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') cloudBackgroundRefresh(false); });
+  setTimeout(() => cloudBackgroundRefresh(true), 1500);
+  return 'ok';
+}
+
+function cloudBootError(e) {
+  console.error(e);
+  bootMessage(`
+    <div class="card mb2" style="background:var(--amber-bg);border-color:var(--amber-border);">
+      <div class="text-sm" style="color:var(--amber-text);font-weight:700;margin-bottom:6px;">Couldn't open your cloud data</div>
+      <div class="text-xs" style="color:var(--amber-text);">${escapeHtml((e && (e.code || e.message)) || String(e))}</div>
+      <div class="text-xs" style="color:var(--amber-text);margin-top:6px;">The first time on a phone needs internet. After that it works offline.</div>
+    </div>
+    <button id="cloudRetry" class="btn btn-primary mb2" style="width:100%;">Try again</button>
+    <button id="cloudToLocal" class="btn" style="width:100%;background:var(--tint);color:var(--muted);border:1px solid var(--border);">Switch this phone back to phone-only</button>`);
+  document.getElementById('cloudRetry').onclick = () => location.reload();
+  document.getElementById('cloudToLocal').onclick = () => {
+    if (confirm('Switch to phone-only? This phone will show the data it had before cloud sync was switched on.')) { writeLS(CLOUD_MODE_KEY, null); location.reload(); }
+  };
+}
+
+// Shown in cloud mode when signed out.
+function cloudSignInScreen() {
+  bootMessage(`
+    <div class="card mb2">
+      <div class="text-sm" style="font-weight:700;margin-bottom:8px;">Sign in to your cloud data</div>
+      <input id="cloudEmail" type="email" autocomplete="username" class="mb2" placeholder="Email" style="width:100%;">
+      <input id="cloudPassword" type="password" autocomplete="current-password" class="mb2" placeholder="Password" style="width:100%;">
+      <button id="cloudSignInBtn" class="btn btn-primary" style="width:100%;">Sign in</button>
+      <div id="cloudSignInMsg" class="text-xs mt2" style="color:var(--red-text);"></div>
+    </div>
+    <button id="cloudToLocal" class="btn" style="width:100%;background:var(--tint);color:var(--muted);border:1px solid var(--border);">Use phone-only instead</button>`);
+  document.getElementById('cloudSignInBtn').onclick = async () => {
+    const msg = document.getElementById('cloudSignInMsg');
+    msg.textContent = 'Signing in…';
+    try {
+      await cloud.fb.auth.signInWithEmailAndPassword(cloud.auth,
+        document.getElementById('cloudEmail').value.trim(), document.getElementById('cloudPassword').value);
+      location.reload();
+    } catch (e) { msg.textContent = cloudErrorText(e); }
+  };
+  document.getElementById('cloudToLocal').onclick = () => {
+    if (confirm('Switch to phone-only? This phone will show the data it had before cloud sync was switched on.')) { writeLS(CLOUD_MODE_KEY, null); location.reload(); }
+  };
+}
+
+function cloudErrorText(e) {
+  const c = (e && e.code) || '';
+  if (/invalid-credential|wrong-password|user-not-found|invalid-email/.test(c)) return 'Email or password not recognised. Check the user under Authentication → Users.';
+  if (/operation-not-allowed/.test(c)) return 'Email/Password sign-in is not switched on in Firebase (Authentication → Sign-in method).';
+  if (/network/.test(c)) return 'No internet connection. Signing in needs internet once.';
+  if (/permission-denied/.test(c)) return 'Firebase refused access — check the Firestore Rules were published.';
+  if (/too-many-requests/.test(c)) return 'Too many tries. Wait a few minutes and try again.';
+  return (e && (e.code || e.message)) || String(e);
+}
+
+/* ---------- Setup → Cloud sync ---------- */
+function cloudStatusText() {
+  if (!CLOUD_MODE) return '';
+  if (cloud.lastError) return `⚠️ Last save failed: ${cloud.lastError}`;
+  if (cloud.pending || Object.keys(cloud.dirty).length) return navigator.onLine === false
+    ? '⏳ Offline — changes are safe on this phone and will upload when back online'
+    : '⏳ Uploading changes…';
+  if (cloud.lastSyncedAt) return `✓ All changes saved to the cloud (checked ${cloud.lastSyncedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })})`;
+  return '✓ Saved on this phone';
+}
+function renderCloudStatus() {
+  const el = document.getElementById('cloudStatus');
+  if (el) el.textContent = cloudStatusText();
+  const dot = document.getElementById('cloudDot');
+  if (dot) dot.style.background = cloud.lastError ? 'var(--red-text)' : (cloud.pending ? '#E0A800' : '#7FD1A8');
+}
+
+function renderCloudSection() {
+  const open = state.showCloud;
+  const head = `
+    <button data-toggle-cloud class="row-between" style="width:100%;margin-top:24px;margin-bottom:8px;">
+      <span class="section-label" style="margin-bottom:0;">Cloud sync · ${CLOUD_MODE ? 'on' : 'off'}</span>
+      ${icon(open ? 'chevronUp' : 'chevronDown', 16, 'var(--faint)')}
+    </button>`;
+  if (!open) return head;
+  if (CLOUD_MODE) {
+    return head + `
+      <div class="card mb2">
+        <div class="text-sm" style="font-weight:700;">Signed in as ${escapeHtml((cloud.user && cloud.user.email) || '')}</div>
+        <div id="cloudStatus" class="text-xs muted" style="margin-top:4px;">${escapeHtml(cloudStatusText())}</div>
+      </div>
+      <div class="row gap2 mb2">
+        <button data-cloud-sync class="btn btn-soft flex1" style="font-size:13px;">Sync now</button>
+        <button data-cloud-signout class="btn flex1" style="background:var(--tint);color:var(--muted);border:1px solid var(--border);font-size:13px;">Sign out</button>
+      </div>
+      <button data-cloud-to-local class="btn mb2" style="width:100%;background:var(--tint);color:var(--muted);border:1px solid var(--border);font-size:13px;">Switch this phone to phone-only</button>
+      <p class="text-xs faint mb2">Your data is kept in your Firebase account and on this phone, so it works offline and uploads when there's signal.</p>`;
+  }
+  const cfg = cloudGetConfig();
+  return head + `
+    <div class="card mb2">
+      <p class="text-xs muted mb2">Keeps your data in your own Firebase account instead of only on this phone. No 5 MB limit, still works offline, and another phone can sign in to the same data.</p>
+      <div class="text-xs muted" style="margin-bottom:4px;">1. Firebase settings (the <b>firebaseConfig</b> block)</div>
+      <textarea id="cloudConfigInput" class="mb2" rows="5" style="width:100%;font-family:monospace;font-size:11px;" placeholder="const firebaseConfig = { apiKey: &quot;…&quot;, … };">${cfg ? escapeHtml(JSON.stringify(cfg, null, 1)) : ''}</textarea>
+      <div class="text-xs muted" style="margin-bottom:4px;">2. The user you added under Authentication → Users</div>
+      <input id="cloudEmailInput" type="email" autocomplete="username" class="mb2" placeholder="Email" style="width:100%;">
+      <input id="cloudPasswordInput" type="password" autocomplete="current-password" class="mb2" placeholder="Password" style="width:100%;">
+      <button data-cloud-connect class="btn btn-primary" style="width:100%;">Connect &amp; switch to cloud</button>
+      <div id="cloudConnectMsg" class="text-xs" style="margin-top:8px;color:var(--muted);"></div>
+    </div>`;
+}
+
+async function cloudConnect() {
+  const msgEl = document.getElementById('cloudConnectMsg');
+  const say = (t, bad) => { if (msgEl) { msgEl.textContent = t; msgEl.style.color = bad ? 'var(--red-text)' : 'var(--muted)'; } };
+  const cfg = parseFirebaseConfig(document.getElementById('cloudConfigInput').value);
+  if (!cfg) { say('Those Firebase settings look incomplete — paste the whole firebaseConfig block (needs apiKey, projectId and appId).', true); return; }
+  const email = document.getElementById('cloudEmailInput').value.trim();
+  const password = document.getElementById('cloudPasswordInput').value;
+  if (!email || !password) { say('Enter the email and password.', true); return; }
+  flushAllWrites();
+  try {
+    say('Connecting…');
+    writeLS(CLOUD_CONFIG_KEY, JSON.stringify(cfg));
+    await cloudInit(cfg);
+    if (!cloud.user || cloud.user.email !== email) {
+      const cred = await cloud.fb.auth.signInWithEmailAndPassword(cloud.auth, email, password);
+      cloud.user = cred.user;
+    }
+    say('Checking the cloud…');
+    const res = await cloudReadAll('server');
+    if (res.hasData) {
+      const when = res.savedAt ? new Date(res.savedAt).toLocaleString('en-GB') : 'earlier';
+      const counts = `${(res.data.items || []).length} items, ${(res.data.orders || []).length} orders`;
+      if (confirm(`The cloud already has data (${counts}, last saved ${when}).\n\nOK = use the CLOUD data on this phone.\nCancel = more options.`)) {
+        writeLS(CLOUD_MODE_KEY, 'cloud'); location.reload(); return;
+      }
+      if (!confirm(`Replace the cloud data with THIS phone's data (${state.items.length} items, ${state.orders.length} orders)? The cloud copy is overwritten.`)) {
+        say('Nothing changed.'); return;
+      }
+    }
+    say('Uploading your data… keep the app open.');
+    cloud.known = res.known;
+    PERSIST_KEYS.forEach((k) => { cloud.dirty[k] = state[k]; });
+    await cloudFlush();
+    const check = await cloudReadAll('server');
+    if ((check.data.items || []).length !== state.items.length || (check.data.orders || []).length !== state.orders.length) {
+      throw new Error('Upload check failed — counts in the cloud don\'t match this phone.');
+    }
+    writeLS(CLOUD_MODE_KEY, 'cloud');
+    say('Done. Restarting in cloud mode…');
+    setTimeout(() => location.reload(), 600);
+  } catch (e) {
+    console.error(e);
+    say(cloudErrorText(e), true);
+  }
+}
+
+async function cloudSwitchToLocal() {
+  if (!confirm("Switch this phone to phone-only? Your current data is copied onto the phone. The cloud copy stays in Firebase but stops updating.")) return;
+  flushAllWrites();
+  const failed = PERSIST_KEYS.filter((k) => {
+    try { localStorage.setItem(STORAGE_PREFIX + k, JSON.stringify(state[k])); return false; } catch (e) { return true; }
+  });
+  if (failed.length) {
+    alert("This phone doesn't have room to hold all the data (Safari allows about 5 MB). Staying on cloud. Export a backup if you need a copy.");
+    return;
+  }
+  writeLS(CLOUD_MODE_KEY, null);
+  location.reload();
+}
+
+function handleCloudClick(btn) {
+  if (btn.hasAttribute('data-toggle-cloud')) { state.showCloud = !state.showCloud; renderTab(); return true; }
+  if (btn.hasAttribute('data-cloud-connect')) { cloudConnect(); return true; }
+  if (btn.hasAttribute('data-cloud-to-local')) { cloudSwitchToLocal(); return true; }
+  if (btn.hasAttribute('data-cloud-signout')) {
+    if (confirm('Sign out? You\'ll need the email and password to get back in.')) {
+      flushAllWrites();
+      cloud.fb.auth.signOut(cloud.auth).then(() => location.reload());
+    }
+    return true;
+  }
+  if (btn.hasAttribute('data-cloud-sync')) {
+    flushAllWrites();
+    showToast('Syncing…');
+    cloudPushAll()
+      .then(() => cloudBackgroundRefresh(true))
+      .then(() => { renderCloudStatus(); showToast(cloud.lastError ? '⚠️ ' + cloud.lastError : 'Synced with the cloud.'); })
+      .catch((e) => showToast('⚠️ ' + cloudErrorText(e)));
+    return true;
+  }
+  return false;
 }
 
 // Import/export: reads/writes a plain JSON file chosen from the device itself.
@@ -3189,6 +3644,8 @@ function renderSuppliersTab() {
 
       ${renderQuoteSetupSections()}
 
+      ${renderCloudSection()}
+
       <button data-toggle-backup class="row-between" style="width:100%;margin-top:24px;margin-bottom:8px;">
         <span class="section-label" style="margin-bottom:0;">Import / export</span>
         ${icon(state.showBackup ? 'chevronUp' : 'chevronDown', 16, 'var(--faint)')}
@@ -3754,6 +4211,7 @@ function onMainClick(e) {
   const btn = t.closest('button');
   if (!btn) return;
   if (handleQuoteMainClick(btn)) return;
+  if (handleCloudClick(btn)) return;
 
   if (btn.dataset.addToCart) { addToCart(btn.dataset.addToCart, parseFloat(document.querySelector(`[data-draft-qty="${btn.dataset.addToCart}"]`).value) || 0); renderTab(); return; }
   if (btn.hasAttribute('data-add-all')) { addAllToCart(); renderTab(); return; }
@@ -5217,10 +5675,20 @@ function handleQuoteModalClick(btn) {
 /* ============================================================
    BOOTSTRAP
    ============================================================ */
-ensureQuoteDefaults();
-pruneOldData(); // trim orders >90 days old and long-finished shipments, keeps the app fast
-initEventListeners();
-setTab('today');
+async function bootApp() {
+  if (CLOUD_MODE) {
+    const eb = document.querySelector('.header .eyebrow');
+    if (eb) eb.insertAdjacentHTML('beforeend', ' <span id="cloudDot" title="Cloud sync" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#7FD1A8;vertical-align:middle;margin-left:4px;"></span>');
+    let r;
+    try { r = await cloudBoot(); } catch (e) { cloudBootError(e); return; }
+    if (r === 'signin') { cloudSignInScreen(); return; }
+  }
+  ensureQuoteDefaults();
+  pruneOldData(); // trim orders >90 days old and long-finished shipments, keeps the app fast
+  initEventListeners();
+  setTab('today');
+}
+bootApp();
 
 </script>
 </body>
