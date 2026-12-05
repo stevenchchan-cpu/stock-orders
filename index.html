@@ -408,18 +408,46 @@ function loadJSON(key, fallback) {
   }
 }
 
+/* Phone-only mode: Safari gives each site about 5 MB. Warn at 80% so there's
+   time to switch to Cloud sync before saves start failing. */
+const LOCAL_LIMIT_CHARS = 5 * 1024 * 1024;
+const LOCAL_WARN_RATIO = 0.8;
+function localDataChars() {
+  let n = 0;
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      n += k.length + (localStorage.getItem(k) || '').length;
+    }
+  } catch (e) { /* ignore */ }
+  return n;
+}
+function mbText(chars) { return (chars / (1024 * 1024)).toFixed(1); }
+let localSpaceWarned = false, lastSpaceCheck = 0;
+function checkLocalSpace(force) {
+  if (CLOUD_MODE || localSpaceWarned) return;
+  if (!force && Date.now() - lastSpaceCheck < 60000) return;
+  lastSpaceCheck = Date.now();
+  const used = localDataChars();
+  if (used >= LOCAL_LIMIT_CHARS * LOCAL_WARN_RATIO) {
+    localSpaceWarned = true; // once per session
+    showToast(`⚠️ Phone storage nearly full (${mbText(used)} of ~5 MB). Switch on Cloud sync in Setup, or export a backup.`, 8000);
+  }
+}
+
 let localSaveWarned = false;
 function saveJSONNow(key, value) {
   if (CLOUD_MODE) { cloudQueueSave(key, value); return; }
   try {
     localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value));
+    checkLocalSpace(false);
   } catch (e) {
     console.error('save failed', key, e);
     // Used to fail silently. Phone storage is full (Safari allows ~5 MB) — say so.
     if (!localSaveWarned) {
       localSaveWarned = true;
       setTimeout(() => { localSaveWarned = false; }, 15000);
-      showToast("⚠️ Couldn't save — phone storage is full. Export a backup now, then switch to Cloud sync in Setup.");
+      showToast("⚠️ Couldn't save — phone storage is full. Export a backup now, then switch to Cloud sync in Setup.", 8000);
     }
   }
 }
@@ -512,11 +540,11 @@ function persist(key) {
    TOAST
    ============================================================ */
 let toastTimer = null;
-function showToast(msg) {
+function showToast(msg, ms) {
   const root = document.getElementById('toastRoot');
   root.innerHTML = `<div class="toast">${escapeHtml(msg)}</div>`;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { root.innerHTML = ''; }, 3500);
+  toastTimer = setTimeout(() => { root.innerHTML = ''; }, ms || 3500);
 }
 
 function escapeHtml(str) {
@@ -1326,6 +1354,7 @@ function renderCloudSection() {
       <div class="card mb2">
         <div class="text-sm" style="font-weight:700;">Signed in as ${escapeHtml((cloud.user && cloud.user.email) || '')}</div>
         <div id="cloudStatus" class="text-xs muted" style="margin-top:4px;">${escapeHtml(cloudStatusText())}</div>
+        <div class="text-xs faint" style="margin-top:4px;">Data size about ${mbText(PERSIST_KEYS.reduce((n, k) => n + JSON.stringify(state[k] == null ? null : state[k]).length, 0))} MB · free Firebase limit 1 GB</div>
       </div>
       <div class="row gap2 mb2">
         <button data-cloud-sync class="btn btn-soft flex1" style="font-size:13px;">Sync now</button>
@@ -1335,7 +1364,12 @@ function renderCloudSection() {
       <p class="text-xs faint mb2">Your data is kept in your Firebase account and on this phone, so it works offline and uploads when there's signal.</p>`;
   }
   const cfg = cloudGetConfig();
+  const used = localDataChars();
+  const full = used >= LOCAL_LIMIT_CHARS * LOCAL_WARN_RATIO;
   return head + `
+    <div class="card mb2" style="${full ? 'background:var(--amber-bg);border-color:var(--amber-border);' : ''}">
+      <div class="text-xs" style="${full ? 'color:var(--amber-text);font-weight:600;' : 'color:var(--muted);'}">${full ? '⚠️ ' : ''}Phone storage used: ${mbText(used)} of ~5 MB (${Math.round(used / LOCAL_LIMIT_CHARS * 100)}%)</div>
+    </div>
     <div class="card mb2">
       <p class="text-xs muted mb2">Keeps your data in your own Firebase account instead of only on this phone. No 5 MB limit, still works offline, and another phone can sign in to the same data.</p>
       <div class="text-xs muted" style="margin-bottom:4px;">1. Firebase settings (the <b>firebaseConfig</b> block)</div>
@@ -5712,6 +5746,7 @@ async function bootApp() {
   pruneOldData(); // trim orders >90 days old and long-finished shipments, keeps the app fast
   initEventListeners();
   setTab('today');
+  setTimeout(() => checkLocalSpace(true), 1500);
 }
 bootApp();
 
