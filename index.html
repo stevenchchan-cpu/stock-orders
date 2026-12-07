@@ -2840,7 +2840,7 @@ function renderRunwayTab() {
             <div class="text-xs truncate muted">${detail}</div>
           </div>
           <div class="shrink0" style="text-align:right;">
-            <span class="tag" style="background:${meta.bg};color:${meta.text};font-weight:600;">${meta.label}</span>
+            ${state.shipments.some((x) => x.itemId === item.id && isLateShipment(x) && shipmentRemaining(x) > 0) ? `<span class="tag" style="background:${LATE_BG};color:${LATE_COLOR};font-weight:700;margin-right:4px;">Late</span>` : ''}<span class="tag" style="background:${meta.bg};color:${meta.text};font-weight:600;">${meta.label}</span>
             ${wac ? `<div class="font-mono" style="font-size:11px;font-weight:600;color:var(--forest);margin-top:3px;">avg ${fmtMoney(wac.avg)}</div>` : ''}
           </div>
         </div>
@@ -2987,21 +2987,24 @@ function renderRunwayDetailModal(m) {
         }
       }
 
+      const late = isLateShipment(s);
       return `
-      <div class="card" style="padding:12px;">
+      <div class="card" style="padding:12px;${late ? `border-left:4px solid ${LATE_COLOR};background:${LATE_BG};` : ''}">
         <div class="row" style="gap:8px;">
           <button data-edit-shipment="${s.id}" class="flex1" style="text-align:left;min-width:0;">
             <div class="text-sm truncate" style="font-weight:600;">${s.header ? escapeHtml(s.header) : (supplier ? escapeHtml(supplier.name) : 'Shipment')}</div>
             <div class="text-xs muted truncate">${physicalRemaining(s)}${unitStr} left of ${s.quantity}${s.askingPrice ? ` · $${s.askingPrice}` : ''}${supplier && s.header ? ' · ' + escapeHtml(supplier.name) : ''}</div>
           </button>
-          <button data-toggle-received="${s.id}" class="btn-sm shrink0" style="background:${landed ? 'var(--green)' : 'var(--tint)'};color:${landed ? 'var(--forest)' : '#3B7EA1'};">${landed ? 'Landed' : 'In transit'}</button>
+          <button data-toggle-received="${s.id}" class="btn-sm shrink0" style="background:${landed ? 'var(--green)' : late ? '#fff' : 'var(--tint)'};color:${landed ? 'var(--forest)' : late ? LATE_COLOR : '#3B7EA1'};${late ? `border:1.5px solid ${LATE_COLOR};font-weight:700;` : ''}">${landed ? 'Landed' : late ? 'Late' : 'In transit'}</button>
         </div>
         <div class="text-xs" style="margin-top:8px;line-height:1.7;color:var(--muted);">
           ${b.farOut
             ? `Arrives <strong style="color:var(--ink);">${s.etaDate ? formatDateLabel(s.etaDate) + ' ' + s.etaDate.slice(0, 4) : 'date not set'}</strong> · <span class="faint">beyond the 5-month view, not on the bar yet</span>`
             : landed
             ? `In the warehouse now · lasts until <strong style="color:var(--ink);">${lastsUntil}</strong>`
-            : b.overdue
+            : late
+              ? `<span style="color:${LATE_COLOR};font-weight:700;">Late</span> — was due ${formatDateLabel(s.etaOriginal)}, now expected today (moves forward each day). Tap “Late” once it's in the warehouse · lasts until <strong style="color:var(--ink);">${lastsUntil}</strong>`
+              : b.overdue
               ? `<span style="color:var(--amber-strong);font-weight:600;">Not marked landed yet</span> — ETA was ${s.etaDate ? formatDateLabel(s.etaDate) : 'not set'}. Tap “In transit” once it's in the warehouse · lasts until <strong style="color:var(--ink);">${lastsUntil}</strong>`
               : `Arrives <strong style="color:var(--ink);">${roughDateLabel(b.arriveDay)}</strong> · lasts until <strong style="color:var(--ink);">${lastsUntil}</strong>`}
           ${rentLine ? `<br>${rentLine}` : ''}
@@ -3158,6 +3161,7 @@ function saveShipment(data) {
   } else {
     updateShipments([...state.shipments, { ...data, id: uid() }]);
   }
+  rollLateShipments();
   closeModal();
 }
 function deleteShipment(id) {
@@ -3188,6 +3192,28 @@ function defaultRentFreeDeadline(etaDate) {
   const anniversary = new Date(y, m, Math.min(d, lastDayNextMonth));
   anniversary.setDate(anniversary.getDate() - 1);
   return toLocalDateStr(anniversary);
+}
+
+/* Late shipments (added 7 Dec 2026): a shipment not marked Landed whose ETA
+   has passed gets its ETA moved to today and its rent-free deadline reset to
+   one month from today (same rule as above). Runs when the app opens, when it
+   comes back on screen, and after a shipment is saved — so a late batch's ETA
+   rolls forward a day at a time until it's marked Landed. The first missed
+   ETA is kept in etaOriginal; such batches show in purple as "Late".
+   Shipments with no ETA, or with nothing left, are left alone. */
+const LATE_COLOR = '#7A4FB0';
+const LATE_BG = '#F1EBF8';
+function isLateShipment(s) { return !!(s && !s.received && s.etaOriginal); }
+function rollLateShipments() {
+  const today = todayStr();
+  let changed = false;
+  const next = state.shipments.map((s) => {
+    if (s.received || !s.etaDate || s.etaDate >= today || shipmentRemaining(s) <= 0) return s;
+    changed = true;
+    return { ...s, etaOriginal: s.etaOriginal || s.etaDate, etaDate: today, rentFreeDeadline: defaultRentFreeDeadline(today) };
+  });
+  if (changed) updateShipments(next);
+  return changed;
 }
 
 function shipmentRemaining(s) {
@@ -4907,6 +4933,8 @@ function onModalClick(e) {
       notes: (d.notes || '').trim(),
       drawnDown: Number(d.drawnDown) || 0,
     };
+    // ETA changed by hand: a fresh date, so it's no longer a late batch.
+    if (state.modal.data && d.etaDate !== (state.modal.data.etaDate || '')) next.etaOriginal = null;
     // Keep the finished flag consistent with the numbers after a manual edit.
     // Explicit null (not omission) so the merge in saveShipment clears it.
     next.finishedAt = shipmentRemaining(next) <= 0
@@ -6179,7 +6207,12 @@ async function bootApp() {
   }
   ensureQuoteDefaults();
   pruneOldData(); // trim orders >90 days old and long-finished shipments, keeps the app fast
+  rollLateShipments(); // late, not-landed shipments: ETA -> today, rent-free -> a month from today
   initEventListeners();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (rollLateShipments()) { renderTab(); if (state.modal) renderModal(); }
+  });
   setTab('today');
   setTimeout(() => checkLocalSpace(true), 1500);
 }
