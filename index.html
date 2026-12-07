@@ -1640,6 +1640,8 @@ async function cloudConnect() {
       if (confirm(`The cloud already has data (${counts}, last saved ${when}).\n\nOK = use the CLOUD data on this phone.\nCancel = more options.`)) {
         writeLS(CLOUD_MODE_KEY, 'cloud'); location.reload(); return;
       }
+      // An empty phone (new or reinstalled) must never be able to wipe the cloud.
+      if (!state.items.length && !state.orders.length) { say('Nothing changed — this phone has no data, so the cloud was left as it is. Tap Connect again and choose OK to use the cloud data.'); return; }
       if (!confirm(`Replace the cloud data with THIS phone's data (${state.items.length} items, ${state.orders.length} orders)? The cloud copy is overwritten.`)) {
         say('Nothing changed.'); return;
       }
