@@ -613,6 +613,8 @@ function sheetView() {
         <td class="n">${r.price != null ? trimNum(r.price) : ''}</td>
         <td class="rf${late ? ' late' : ''}">${r.rf ? dm(r.rf) : ''}</td></tr>`;
     }
+    // a spare line under each supplier, for anything extra he orders
+    h += `<tr class="spare"><td class="sup"></td><td></td><td></td><td></td>${days.map(() => '<td class="dq"></td>').join('')}<td></td><td></td></tr>`;
     return h + '</tbody>';
   }).join('');
   const whTxt = whOff.size ? whs.filter((w) => !whOff.has(String(w.id))).map((w) => w.name).join('、') : '全部倉';
