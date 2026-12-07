@@ -295,6 +295,13 @@ function batchText(l) {
   if (l.spot) return '<span class="batch spot">Spot</span>';
   return '<span class="small">—</span>';
 }
+// Price typed in the cart when sent; otherwise the batch's asking price.
+function linePrice(l) {
+  if (Number(l.price) > 0) return { v: Number(l.price), batch: false };
+  const sh = l.shipmentId && S.shipments.get(String(l.shipmentId));
+  if (sh && Number(sh.askingPrice) > 0) return { v: Number(sh.askingPrice), batch: true };
+  return null;
+}
 function lineRow(o, l, key, e, diff, cancelled) {
   const it = S.items.get(String(l.itemId));
   const wh = l.pickupWarehouseId && S.warehouses.get(String(l.pickupWarehouseId));
@@ -305,11 +312,11 @@ function lineRow(o, l, key, e, diff, cancelled) {
   const ordCell = ch && ch.was && ch.was.o !== ord ? `<span class="was">${ch.was.o}</span>${ord}` : ord;
   return `<tr${ch ? ' class="chg"' : ''}>
     <td class="code q">${esc(it && it.itemCode ? it.itemCode : '')}</td>
-    <td>${esc(l.name)}${l.stockName ? ` <span class="small">(stock name: ${esc(l.stockName)})</span>` : ''}${ch && ch.added ? ' <span class="badge b-chg">added</span>' : ''}</td>
+    <td>${esc(l.name)}${ch && ch.added ? ' <span class="badge b-chg">added</span>' : ''}</td>
     <td>${batchText(l)}</td>
     <td class="num q">${ordCell}<span class="small u"> ${esc(l.unit || '')}</span></td>
     <td class="num q">${cancelled ? '' : `<input class="rcv${short ? ' short' : ''}" data-rcv="${esc(o.id)}" data-key="${esc(key)}" value="${esc(rec)}" placeholder="${ord}" inputmode="decimal">`}</td>
-    <td class="num q">${Number(l.price) > 0 ? money(l.price) : '<span class="small">—</span>'}</td>
+    <td class="num q">${(() => { const pr = linePrice(l); return !pr ? '<span class="small">—</span>' : pr.batch ? `<span title="Batch asking price (no price typed when sent)">${money(pr.v)}</span>` : money(pr.v); })()}</td>
     <td class="q">${l.toOwnWarehouse ? '<span class="to to-w" title="Company warehouse">倉</span>' : '<span class="to to-s" title="Shop">舖</span>'}</td>
     <td class="q">${wh ? esc(wh.name) : '<span class="small">—</span>'}</td>
   </tr>`;
@@ -418,7 +425,7 @@ function copyText(o) {
     const wh = l.pickupWarehouseId && S.warehouses.get(String(l.pickupWarehouseId));
     const rec = e && e.received && e.received[keys[i]] != null ? e.received[keys[i]] : ordered(l);
     return [it && it.itemCode ? it.itemCode : '', l.name, sh ? sh.header || '' : (l.spot ? 'Spot' : ''), ordered(l), rec, l.unit || '',
-      Number(l.price) > 0 ? l.price : '', l.toOwnWarehouse ? '倉' : '舖', wh ? wh.name : ''].join('\t');
+      linePrice(l) ? linePrice(l).v : '', l.toOwnWarehouse ? '倉' : '舖', wh ? wh.name : ''].join('\t');
   });
   return [`${o.supplierName}\tPickup ${orderDay(o)}`, 'Code\tItem\tBatch\tOrdered\tReceived\tUnit\tPrice\tGoes to\tPick up from', ...rows].join('\n');
 }
