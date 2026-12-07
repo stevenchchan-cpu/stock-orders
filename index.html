@@ -369,10 +369,23 @@ function buildMessage(supplierName, lines, dateStr, isAdditional, prefix) {
 }
 
 async function sendOrShareMessage(phone, message, windowName) {
-  // Always open-ended — no phone number is ever plugged in. WhatsApp opens with the
-  // message pre-filled and lets the user pick one or more contacts or a group themselves.
-  window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, windowName || `wa_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+  // With a number (a contact picked in the "Send to" sheet) WhatsApp opens that
+  // chat with the message ready; without one, WhatsApp lets you pick the chat or
+  // group. Either way you still press send in WhatsApp.
+  const num = waNumber(phone);
+  window.open(`https://wa.me/${num}?text=${encodeURIComponent(message)}`, windowName || `wa_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
   return 'opened';
+}
+// Digits only; an 8-digit number is taken as Hong Kong (852).
+function waNumber(phone) {
+  const d = String(phone || '').replace(/\D/g, '');
+  return d.length === 8 ? '852' + d : d;
+}
+// A supplier's WhatsApp contacts. Older suppliers with a single number count as one contact.
+function supplierContacts(s) {
+  if (!s) return [];
+  if (Array.isArray(s.contacts)) return s.contacts.filter((c) => c && String(c.phone || '').replace(/\D/g, ''));
+  return s.whatsapp ? [{ name: '', phone: s.whatsapp }] : [];
 }
 
 
@@ -704,7 +717,7 @@ function lineSendName(l, item) {
   return { name: item ? item.name : '', source: 'item' };
 }
 
-function sendSupplierOrder(group, dateStr) {
+function sendSupplierOrder(group, dateStr, phone) {
   const { supplier, lines } = group;
   const expectedDate = dateStr || todayStr();
   const isAdditional = state.orders.some((o) => o.supplierId === supplier.id && o.expectedDate === expectedDate);
@@ -716,8 +729,8 @@ function sendSupplierOrder(group, dateStr) {
     isAdditional,
     prefix
   );
-  sendOrShareMessage(supplier.whatsapp, message, 'wa_supplier').then(() => {
-    showToast(`Opened WhatsApp for ${supplier.name} — pick who to send it to.`);
+  sendOrShareMessage(phone || '', message, 'wa_supplier').then(() => {
+    showToast(phone ? `Opened WhatsApp — press send to ${supplier.name}.` : `Opened WhatsApp for ${supplier.name} — pick who to send it to.`);
   });
 
   const newOrder = {
@@ -4087,8 +4100,16 @@ function renderSupplierForm(m) {
 
   const body = `
     ${fieldHtml('Supplier name', `<input type="text" id="f_name" value="${escapeHtml(d.name)}" placeholder="e.g. Fresh Veg Co">`)}
-    ${fieldHtml('WhatsApp number', `<input type="tel" id="f_whatsapp" value="${escapeHtml(d.whatsapp)}" placeholder="Country code + number, e.g. 447911123456">`)}
-    <p class="hint">No spaces, no "+". Example: UK number 07911 123456 becomes 447911123456.</p>
+    <div class="field"><label>WhatsApp contacts</label>
+      ${(d.contacts || []).map((c, i) => `
+        <div class="row" style="gap:6px;margin-bottom:6px;">
+          <input type="text" data-contact-name="${i}" value="${escapeHtml(c.name || '')}" placeholder="Name" style="flex:1;min-width:0;">
+          <input type="tel" data-contact-phone="${i}" value="${escapeHtml(c.phone || '')}" placeholder="Number" style="flex:1;min-width:0;">
+          <button data-contact-remove="${i}" title="Remove" class="shrink0">${icon('x', 16, 'var(--red-text)')}</button>
+        </div>`).join('')}
+      <button data-contact-add class="btn btn-ghost btn-sm">+ Add contact</button>
+    </div>
+    <p class="hint">When you send an order you'll be asked which of these to send to, or "Other" to pick in WhatsApp. 8-digit numbers are treated as Hong Kong; otherwise include the country code.</p>
     ${fieldHtml('Default pickup warehouse', `<select id="f_defaultWarehouseId">
         <option value="">Varies by order</option>
         ${state.warehouses.map((w) => `<option value="${w.id}" ${w.id === d.defaultWarehouseId ? 'selected' : ''}>${escapeHtml(w.name)}</option>`).join('')}
@@ -4176,10 +4197,39 @@ function renderPopup() {
   else if (p.type === 'qLine') root.innerHTML = renderQuoteLineEditor(p);
   else if (p.type === 'qItems') root.innerHTML = renderQuoteItemPicker(p);
   else if (p.type === 'sendAs') root.innerHTML = renderSendAsPopup(p);
+  else if (p.type === 'sendTo') root.innerHTML = renderSendToPopup(p);
 }
 
 /* ✎ on a cart line: the name the supplier sees on WhatsApp, this order only.
    Blank = the batch's "Send as" name, or the item name. */
+function renderSendToPopup(p) {
+  const s = state.suppliers.find((x) => x.id === p.supplierId);
+  if (!s) return '';
+  const contacts = supplierContacts(s);
+  return `
+    <div class="popup-backdrop" data-popup-backdrop>
+      <div class="popup-sheet">
+        <div class="row-between mb2">
+          <button data-close-popup class="btn-sm btn-cancel">Cancel</button>
+          <div class="text-sm" style="font-weight:600;">Send to · ${escapeHtml(s.name)}</div>
+          <span style="width:56px;"></span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          ${contacts.map((c, i) => `
+            <button data-send-to="${i}" class="card row-between" style="width:100%;text-align:left;padding:12px 14px;">
+              <span class="text-sm" style="font-weight:600;">${escapeHtml(c.name || 'Contact ' + (i + 1))}</span>
+              <span class="text-xs muted font-mono">${escapeHtml(c.phone)}</span>
+            </button>`).join('')}
+          <button data-send-to="other" class="card" style="width:100%;text-align:left;padding:12px 14px;">
+            <span class="text-sm" style="font-weight:600;">Other</span>
+            <span class="text-xs muted"> — choose in WhatsApp (groups, anyone not listed)</span>
+          </button>
+        </div>
+        <p class="hint" style="margin-top:10px;">WhatsApp opens with the message ready — you still press send there.</p>
+      </div>
+    </div>`;
+}
+
 function renderSendAsPopup(p) {
   const line = state.cart.find((c) => c.id === p.lineId);
   const item = line && state.items.find((i) => i.id === line.itemId);
@@ -4396,6 +4446,14 @@ function onPopupClick(e) {
     return;
   }
   if (handleQuotePopupClick(btn, p)) return;
+  if (p.type === 'sendTo' && btn.dataset.sendTo != null) {
+    const s = state.suppliers.find((x) => x.id === p.supplierId);
+    const group = computeCartGroups().find((g) => g.supplier.id === p.supplierId);
+    const c = btn.dataset.sendTo === 'other' ? null : supplierContacts(s)[Number(btn.dataset.sendTo)];
+    closePopup();
+    if (group) sendSupplierOrder(group, p.date, c ? c.phone : '');
+    return;
+  }
   if (p.type === 'sendAs') {
     if (btn.dataset.sendAsPick != null) { saveSendAs(p.lineId, btn.dataset.sendAsPick); closePopup(); renderTab(); return; }
     if (btn.hasAttribute('data-send-as-reset')) { saveSendAs(p.lineId, ''); closePopup(); renderTab(); return; }
@@ -4437,9 +4495,10 @@ function openItemModal(mode, item, insertAfterId) {
 function openSupplierModal(mode, supplier) {
   const draft = supplier ? {
     name: supplier.name, whatsapp: supplier.whatsapp || '',
+    contacts: supplierContacts(supplier).map((c) => ({ name: c.name || '', phone: c.phone || '' })),
     defaultWarehouseId: supplier.defaultWarehouseId || '', isInternalAccount: !!supplier.isInternalAccount,
     isInternalSupplier: !!supplier.isInternalSupplier,
-  } : { name: '', whatsapp: '', defaultWarehouseId: '', isInternalAccount: false, isInternalSupplier: false };
+  } : { name: '', whatsapp: '', contacts: [], defaultWarehouseId: '', isInternalAccount: false, isInternalSupplier: false };
   openModal({ type: 'supplier', mode, data: supplier, draft });
 }
 
@@ -4526,7 +4585,10 @@ function onMainClick(e) {
 
   if (btn.dataset.sendSupplier) {
     const group = computeCartGroups().find((g) => g.supplier.id === btn.dataset.sendSupplier);
-    if (group) sendSupplierOrder(group, state.dateOverrides[btn.dataset.sendSupplier] || state.orderDate);
+    if (!group) return;
+    const date = state.dateOverrides[btn.dataset.sendSupplier] || state.orderDate;
+    if (supplierContacts(group.supplier).length) openPopup({ type: 'sendTo', supplierId: group.supplier.id, date });
+    else sendSupplierOrder(group, date, '');
     return;
   }
   if (btn.dataset.changeBatch) { openChangeBatch(btn.dataset.changeBatch); return; }
@@ -4715,12 +4777,25 @@ function onModalClick(e) {
   if (btn && btn.dataset.deleteItem) { deleteItem(btn.dataset.deleteItem); return; }
   if (btn && btn.dataset.openPurchases) { openPopup({ type: 'purchases', itemId: btn.dataset.openPurchases }); return; }
 
+  if (btn && state.modal && state.modal.type === 'supplier' && (btn.hasAttribute('data-contact-add') || btn.dataset.contactRemove != null)) {
+    const d = state.modal.draft;
+    d.contacts = d.contacts || [];
+    if (btn.hasAttribute('data-contact-add')) d.contacts.push({ name: '', phone: '' });
+    else d.contacts.splice(Number(btn.dataset.contactRemove), 1);
+    const page = document.getElementById('modalPage'); const top = page ? page.scrollTop : 0;
+    renderModal();
+    const p2 = document.getElementById('modalPage'); if (p2) p2.scrollTop = top;
+    if (btn.hasAttribute('data-contact-add')) { const el = document.querySelector(`[data-contact-name="${d.contacts.length - 1}"]`); if (el) el.focus(); }
+    return;
+  }
   if (btn && btn.hasAttribute('data-save-supplier')) {
     const d = state.modal.draft;
     if (!d.name.trim()) return;
     saveSupplier({
       id: state.modal.data ? state.modal.data.id : undefined,
-      name: d.name.trim(), whatsapp: d.whatsapp.trim(),
+      name: d.name.trim(),
+      contacts: (d.contacts || []).map((c) => ({ name: String(c.name || '').trim(), phone: String(c.phone || '').trim() })).filter((c) => c.phone.replace(/\D/g, '')),
+      whatsapp: '',
       defaultWarehouseId: d.defaultWarehouseId, isInternalAccount: d.isInternalAccount,
       isInternalSupplier: !!d.isInternalSupplier,
     });
@@ -4804,6 +4879,13 @@ function onModalInput(e) {
     else if (v > 0) entry.alloc[key] = v;
     else delete entry.alloc[key];
     updatePickerState();
+    return;
+  }
+  if (t.dataset && (t.dataset.contactName != null || t.dataset.contactPhone != null) && state.modal && state.modal.draft) {
+    const d = state.modal.draft; d.contacts = d.contacts || [];
+    const i = Number(t.dataset.contactName != null ? t.dataset.contactName : t.dataset.contactPhone);
+    if (!d.contacts[i]) d.contacts[i] = { name: '', phone: '' };
+    d.contacts[i][t.dataset.contactName != null ? 'name' : 'phone'] = t.value;
     return;
   }
   if (t.id && t.id.startsWith('f_') && state.modal) {
