@@ -938,8 +938,13 @@ function reviseOrderItems(orderId, nextItemsFn) {
 
 function setOrderLineQty(orderId, itemIndex, qty) {
   if (!qty || qty <= 0) { removeOrderLine(orderId, itemIndex); return; }
+  // A manual change is a new order quantity: it replaces any "received" correction.
   reviseOrderItems(orderId, (items) =>
-    items.map((line, idx) => (idx === itemIndex ? { ...line, qty } : line)));
+    items.map((line, idx) => {
+      if (idx !== itemIndex) return line;
+      const { orderedQty, ...rest } = line;
+      return { ...rest, qty };
+    }));
 }
 
 function setOrderLinePickupWarehouse(orderId, itemIndex, warehouseId) {
@@ -1358,6 +1363,135 @@ async function cloudOlderPurchases(itemId) {
   return rows.sort((a, b) => (b.sortKey || '').localeCompare(a.sortKey || ''));
 }
 
+/* ---------- data-entry page (entry.html) ----------
+   The data-entry person ticks orders as entered and types received
+   quantities; those land in users/{uid}/entry/{orderId}. This phone applies
+   received quantities to the order (and so to its batch) and shows a ✓.
+   People get access through users/{uid}/viewers/{theirUid}. */
+// Same line key as entry.html: item + batch + shop/warehouse (+ #n for repeats).
+function entryLineKeys(items) {
+  const seen = {};
+  return (items || []).map((l) => {
+    const base = [l.itemId, l.shipmentId || '', l.toOwnWarehouse ? 'w' : 's'].join('|');
+    seen[base] = (seen[base] || 0) + 1;
+    return seen[base] > 1 ? base + '#' + seen[base] : base;
+  });
+}
+function entrySnapOf(o) {
+  const keys = entryLineKeys(o.items), m = {};
+  (o.items || []).forEach((l, i) => {
+    m[keys[i]] = { o: Number(l.orderedQty != null ? l.orderedQty : l.qty) || 0, p: Number(l.price) || 0, n: l.name || '', k: l.pickupWarehouseId || '' };
+  });
+  return m;
+}
+function entryChangedSince(o, e) {
+  if (!e || !e.snapJ) return false;
+  let old; try { old = JSON.parse(e.snapJ); } catch (x) { return false; }
+  const now = entrySnapOf(o);
+  const ka = Object.keys(old), kb = Object.keys(now);
+  if (ka.length !== kb.length) return true;
+  return kb.some((k) => !old[k] || old[k].o !== now[k].o || old[k].p !== now[k].p || old[k].n !== now[k].n || old[k].k !== now[k].k);
+}
+function entryBadge(o) {
+  if (!CLOUD_MODE || !cloud.entries) return '';
+  const e = cloud.entries.get(String(o.id));
+  if (!e || !e.enteredAt) return '';
+  return entryChangedSince(o, e)
+    ? ' <span class="tag" style="background:var(--amber-bg);color:var(--amber-text);">Entered · changed since</span>'
+    : ' <span class="tag" style="background:var(--green);color:var(--forest);">✓ Entered</span>';
+}
+
+// Reads the entry marks and applies any new received quantities.
+async function cloudSyncEntries(force) {
+  if (!cloud.user || cloud.syncingEntries) return;
+  if (!force && Date.now() - (cloud.lastEntrySync || 0) < 20000) return;
+  if (Object.keys(cloud.dirty).length || Object.keys(pendingWrites).length || state.modal || state.popup || state.revisingOrderId) return;
+  cloud.syncingEntries = true; cloud.lastEntrySync = Date.now();
+  try {
+    const F = cloud.fb.fs;
+    const ref = F.query(cloudColl('entry'), F.where('d', '>=', cloudRecentCutoff()));
+    let snap;
+    try { snap = await F.getDocsFromServer(ref); } catch (e) { snap = await F.getDocsFromCache(ref); }
+    const entries = new Map();
+    snap.forEach((d) => entries.set(d.id, d.data()));
+    const before = JSON.stringify([...(cloud.entries || new Map())].map(([k, v]) => [k, v.enteredAt || '', v.snapJ || '']));
+    cloud.entries = entries;
+    let applied = 0;
+    const marks = [];
+    entries.forEach((e, orderId) => {
+      const rec = e.received || {}, done = e.applied || {};
+      const order = state.orders.find((o) => String(o.id) === orderId);
+      if (!order) return;
+      const keys = entryLineKeys(order.items);
+      Object.keys(rec).forEach((k) => {
+        const want = rec[k] == null ? null : Number(rec[k]);
+        const had = done[k] == null ? null : Number(done[k]);
+        if (want === had) return;
+        const idx = keys.indexOf(k);
+        if (idx < 0) return; // that line was changed/removed on this phone since
+        reviseOrderItems(order.id, (items) => items.map((l, i) => {
+          if (i !== idx) return l;
+          if (want == null) { const { orderedQty, ...rest } = l; return { ...rest, qty: orderedQty != null ? orderedQty : l.qty }; }
+          return { ...l, qty: want, orderedQty: l.orderedQty != null ? l.orderedQty : l.qty };
+        }));
+        marks.push([orderId, k, want]);
+        applied++;
+      });
+    });
+    if (marks.length) {
+      const b = F.writeBatch(cloud.db);
+      const byOrder = {};
+      marks.forEach(([id, k, v]) => { (byOrder[id] = byOrder[id] || {})[k] = v; });
+      Object.keys(byOrder).forEach((id) => {
+        b.set(F.doc(cloudColl('entry'), id), { applied: byOrder[id] }, { merge: true });
+        const e = entries.get(id); e.applied = { ...(e.applied || {}), ...byOrder[id] };
+      });
+      b.commit().catch((e) => console.warn('applied marks not saved', e));
+    }
+    const after = JSON.stringify([...entries].map(([k, v]) => [k, v.enteredAt || '', v.snapJ || '']));
+    if (applied) { renderTab(); showToast(`Received quantities updated on ${applied} line${applied === 1 ? '' : 's'} (batches adjusted).`, 6000); }
+    else if (before !== after && state.tab === 'today') renderTab();
+  } catch (e) {
+    console.warn('entry sync skipped', e);
+  } finally { cloud.syncingEntries = false; }
+}
+
+function entryPageLink() {
+  const cfg = cloudGetConfig();
+  const payload = JSON.stringify({ c: cfg, o: cloud.user.uid });
+  const b64 = btoa(unescape(encodeURIComponent(payload))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return location.origin + location.pathname.replace(/[^/]*$/, '') + 'entry.html#k=' + b64;
+}
+async function loadViewers() {
+  const F = cloud.fb.fs;
+  const snap = await F.getDocs(cloudColl('viewers'));
+  const out = [];
+  snap.forEach((d) => out.push({ uid: d.id, ...(d.data() || {}) }));
+  cloud.viewers = out;
+  return out;
+}
+function renderEntrySetup() {
+  const v = cloud.viewers;
+  const list = v == null ? '<div class="text-xs muted">Loading…</div>'
+    : v.length === 0 ? '<div class="text-xs muted">Nobody has access yet.</div>'
+      : v.map((x) => `<div class="row-between" style="gap:8px;padding:6px 0;border-top:1px solid var(--border);">
+          <div class="text-xs" style="min-width:0;"><b>${escapeHtml(x.label || 'Data entry')}</b> <span class="faint" style="word-break:break-all;">${escapeHtml(x.uid)}</span></div>
+          <button data-viewer-remove="${escapeHtml(x.uid)}" class="btn-sm" style="color:var(--red-text);background:var(--red-bg);">Remove</button></div>`).join('');
+  return `
+    <div class="section-label" style="margin-top:16px;">Data-entry page</div>
+    <div class="card mb2">
+      <p class="text-xs muted mb2">A page for the person who keys orders into the company system (on a computer). They see every order as you send it, tick it as entered, and can type received quantities — this phone then corrects the order and its batch.</p>
+      <button data-entry-link class="btn btn-soft mb2" style="width:100%;font-size:13px;">Copy link for the data-entry page</button>
+      <div class="text-xs muted" style="margin-bottom:4px;">People with access</div>
+      ${list}
+      <div class="row gap2" style="margin-top:8px;">
+        <input id="viewerUidInput" type="text" placeholder="Paste their user ID" style="flex:1;min-width:0;">
+        <button data-viewer-add class="btn btn-primary" style="font-size:13px;">Add</button>
+      </div>
+      <p class="text-xs faint" style="margin-top:6px;">They see their user ID on the page after signing in.</p>
+    </div>`;
+}
+
 /* ---------- boot ---------- */
 function bootMessage(html) {
   document.getElementById('mainContent').innerHTML = `<div style="padding:24px 4px;">${html}</div>`;
@@ -1376,8 +1510,10 @@ async function cloudBoot() {
   cloud.known = res.known;
   cloud.schema = res.schema || 1;
   if (cloud.schema < CLOUD_SCHEMA || res.ordersMissingFields) setTimeout(cloudMigrateOrders, 2500);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') cloudBackgroundRefresh(false); });
-  setTimeout(() => cloudBackgroundRefresh(true), 1500);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') cloudBackgroundRefresh(false).then(() => cloudSyncEntries(false));
+  });
+  setTimeout(() => cloudBackgroundRefresh(true).then(() => cloudSyncEntries(true)), 1500);
   return 'ok';
 }
 
@@ -1469,7 +1605,8 @@ function renderCloudSection() {
         <button data-cloud-signout class="btn flex1" style="background:var(--tint);color:var(--muted);border:1px solid var(--border);font-size:13px;">Sign out</button>
       </div>
       <button data-cloud-to-local class="btn mb2" style="width:100%;background:var(--tint);color:var(--muted);border:1px solid var(--border);font-size:13px;">Switch this phone to phone-only</button>
-      <p class="text-xs faint mb2">Your data is kept in your Firebase account and on this phone, so it works offline and uploads when there's signal.</p>`;
+      <p class="text-xs faint mb2">Your data is kept in your Firebase account and on this phone, so it works offline and uploads when there's signal.</p>
+      ${renderEntrySetup()}`;
   }
   const cfg = cloudGetConfig();
   const used = localDataChars();
@@ -1554,7 +1691,37 @@ async function cloudSwitchToLocal() {
 }
 
 function handleCloudClick(btn) {
-  if (btn.hasAttribute('data-toggle-cloud')) { state.showCloud = !state.showCloud; renderTab(); return true; }
+  if (btn.hasAttribute('data-toggle-cloud')) {
+    state.showCloud = !state.showCloud; renderTab();
+    if (state.showCloud && CLOUD_MODE && cloud.user) loadViewers().then(() => { if (state.showCloud) renderTab(); }).catch(() => {});
+    return true;
+  }
+  if (btn.hasAttribute('data-entry-link')) {
+    const link = entryPageLink();
+    (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject())
+      .then(() => showToast('Link copied — send it to them (WhatsApp/email). Open it on their computer.', 6000))
+      .catch(() => { prompt('Copy this link:', link); });
+    return true;
+  }
+  if (btn.hasAttribute('data-viewer-add')) {
+    const el = document.getElementById('viewerUidInput');
+    const id = (el && el.value || '').trim();
+    if (!/^[A-Za-z0-9]{20,40}$/.test(id)) { showToast('That doesn\'t look like a user ID — copy it from their page.'); return true; }
+    if (id === cloud.user.uid) { showToast('That\'s your own ID.'); return true; }
+    const F = cloud.fb.fs; const b = F.writeBatch(cloud.db);
+    b.set(F.doc(cloudColl('viewers'), id), { label: 'Data entry', addedAt: new Date().toISOString() });
+    b.commit().then(loadViewers).then(() => { renderTab(); showToast('Access given. They can tap Try again on their page.'); })
+      .catch((e) => showToast('⚠️ ' + cloudErrorText(e)));
+    return true;
+  }
+  if (btn.dataset.viewerRemove) {
+    if (!confirm('Remove this person\'s access to your orders?')) return true;
+    const F = cloud.fb.fs; const b = F.writeBatch(cloud.db);
+    b.delete(F.doc(cloudColl('viewers'), btn.dataset.viewerRemove));
+    b.commit().then(loadViewers).then(() => { renderTab(); showToast('Access removed.'); })
+      .catch((e) => showToast('⚠️ ' + cloudErrorText(e)));
+    return true;
+  }
   if (btn.hasAttribute('data-cloud-connect')) { cloudConnect(); return true; }
   if (btn.hasAttribute('data-cloud-to-local')) { cloudSwitchToLocal(); return true; }
   if (btn.hasAttribute('data-cloud-signout')) {
@@ -1569,6 +1736,7 @@ function handleCloudClick(btn) {
     showToast('Syncing…');
     cloudPushAll()
       .then(() => cloudBackgroundRefresh(true))
+      .then(() => cloudSyncEntries(true))
       .then(() => { renderCloudStatus(); showToast(cloud.lastError ? '⚠️ ' + cloud.lastError : 'Synced with the cloud.'); })
       .catch((e) => showToast('⚠️ ' + cloudErrorText(e)));
     return true;
@@ -2201,7 +2369,7 @@ function renderIncomingOrderCard(o, past = false) {
                 return `
                 <div class="card" data-cart-order data-haystack="${escapeHtml(haystack)}">
                   <div class="row-between">
-                    <div class="text-sm" style="font-weight:500;color:var(--ink);">${escapeHtml(o.supplierName)}</div>
+                    <div class="text-sm" style="font-weight:500;color:var(--ink);">${escapeHtml(o.supplierName)}${entryBadge(o)}</div>
                     <div class="row" style="gap:6px;">
                       <button data-revise-order="${o.id}" class="btn-sm" style="color:var(--amber-text);background:var(--amber-bg);">${isRevising ? 'Done' : 'Revise'}</button>
                       ${past ? '' : `<button data-undo-order="${o.id}" class="btn-sm" style="color:var(--red-text);background:var(--red-bg);">Undo</button>`}
@@ -2209,7 +2377,7 @@ function renderIncomingOrderCard(o, past = false) {
                   </div>
                   <div class="text-xs muted mb1">Ordered ${new Date(o.placedAt).toLocaleDateString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</div>
                   ${!isRevising ? `
-                  <div class="text-xs muted">${o.items.map((l, idx) => `<button data-edit-order-price="${o.id}:${idx}" class="price-link" style="color:var(--ink-soft);text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:3px;">${escapeHtml(l.name)}</button> x${l.qty}${l.toOwnWarehouse ? ' (W)' : ''}${Number(l.price) > 0 ? ` <span style="color:var(--forest);font-weight:600;">${fmtMoney(Number(l.price))}</span>` : ''}`).join(', ')}</div>
+                  <div class="text-xs muted">${o.items.map((l, idx) => `<button data-edit-order-price="${o.id}:${idx}" class="price-link" style="color:var(--ink-soft);text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:3px;">${escapeHtml(l.name)}</button> x${l.qty}${l.orderedQty != null && l.orderedQty !== l.qty ? ` <span style="color:var(--amber-text);">(received, ordered ${l.orderedQty})</span>` : ''}${l.toOwnWarehouse ? ' (W)' : ''}${Number(l.price) > 0 ? ` <span style="color:var(--forest);font-weight:600;">${fmtMoney(Number(l.price))}</span>` : ''}`).join(', ')}</div>
                   ` : `
                   <div style="display:flex;flex-direction:column;gap:10px;margin-top:4px;">
                     ${o.items.map((l, idx) => {

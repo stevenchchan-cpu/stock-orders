@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Orders to enter</title>
+<style>
+:root{--forest:#18443D;--forest-light:#9CC4BC;--cream:#FAF8F2;--card:#FFF;--border:#E4DDD0;--ink:#20241F;--muted:#6B6457;--faint:#A39C8C;--tint:#F4F0E8;--amber-bg:#F6E3D3;--amber-border:#E8B98A;--amber-text:#7A3E0E;--red-text:#B3402A;--green:#DCEAE6;}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,"Segoe UI","Noto Sans TC","PingFang HK","Microsoft JhengHei",sans-serif;background:var(--cream);color:var(--ink);font-size:14px}
+button{font:inherit;cursor:pointer}
+input{font:inherit}
+.top{background:var(--forest);color:#fff;padding:18px 32px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.eyebrow{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--forest-light)}
+h1{font-size:22px;font-weight:700;margin-top:2px}
+.who{font-size:13px;color:var(--forest-light);text-align:right}
+.who button{background:none;border:none;color:var(--forest-light);text-decoration:underline;margin-left:8px}
+.wrap{display:flex;gap:24px;padding:24px 32px;align-items:flex-start}
+.side{width:230px;flex-shrink:0;position:sticky;top:16px}
+.side h3{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:0 0 8px}
+.chip{display:flex;justify-content:space-between;width:100%;padding:9px 12px;border-radius:10px;margin-bottom:6px;background:var(--card);border:1px solid var(--border);font-weight:500;color:var(--ink);text-align:left}
+.chip.on{background:var(--forest);color:#fff;border-color:var(--forest)}
+.chip .n{font-weight:700}
+.chip.warn:not(.on) .n{color:var(--amber-text)}
+.search{width:100%;padding:9px 12px;border:1px solid var(--border);border-radius:10px;background:#fff;margin:18px 0 6px}
+.note{font-size:12px;color:var(--faint);margin-top:14px;line-height:1.5}
+.main{flex:1;min-width:0}
+.day{font-size:12px;font-weight:700;color:var(--muted);letter-spacing:.06em;text-transform:uppercase;margin:4px 0 10px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px 18px;margin-bottom:14px}
+.card.changed,.card.cancelled{border-color:var(--amber-border);box-shadow:0 0 0 2px var(--amber-bg)}
+.card.done{opacity:.6}
+.head{display:flex;align-items:center;gap:12px;margin-bottom:10px;flex-wrap:wrap}
+.sup{font-size:17px;font-weight:700}
+.meta{color:var(--muted);font-size:13px}
+.badge{font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;white-space:nowrap}
+.b-new{background:var(--green);color:var(--forest)}
+.b-chg{background:var(--amber-bg);color:var(--amber-text)}
+.b-done{background:var(--tint);color:var(--muted)}
+.sp{flex:1}
+.btn{border:1px solid var(--border);background:var(--tint);color:var(--ink);border-radius:10px;padding:8px 14px;font-weight:600;font-size:13px}
+.btn.pri{background:var(--forest);color:#fff;border-color:var(--forest)}
+.btn:disabled{opacity:.5;cursor:default}
+table{width:100%;border-collapse:collapse}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--faint);text-align:left;font-weight:600;padding:6px 8px;border-bottom:1px solid var(--border);white-space:nowrap}
+td{padding:7px 8px;border-bottom:1px solid var(--tint);vertical-align:middle}
+.num{text-align:right;font-variant-numeric:tabular-nums;font-family:ui-monospace,Menlo,Consolas,monospace}
+.code{font-family:ui-monospace,Menlo,Consolas,monospace;color:var(--muted)}
+.to{font-size:12px;font-weight:700;padding:2px 7px;border-radius:6px;white-space:nowrap}
+.to-s{background:var(--green);color:var(--forest)}
+.to-w{background:var(--amber-bg);color:var(--amber-text)}
+.small{font-size:12px;color:var(--faint)}
+.was{text-decoration:line-through;color:var(--faint);margin-right:6px}
+tr.chg td{background:#FDF6EF}
+tr.gone td{text-decoration:line-through;color:var(--faint)}
+.tot td{border-bottom:none;font-weight:700;padding-top:10px}
+.foot{font-size:12px;color:var(--muted);margin-top:8px}
+.foot.warn{color:var(--amber-text)}
+.batch{font-size:12px;padding:2px 7px;border-radius:6px;background:var(--tint);white-space:nowrap}
+.batch.spot{color:var(--muted);font-style:italic;background:none;padding:0}
+.rcv{width:70px;padding:5px 8px;border:1px solid var(--border);border-radius:8px;text-align:right;font-family:ui-monospace,Menlo,Consolas,monospace;background:#fff}
+.rcv.short{border-color:var(--amber-border);background:var(--amber-bg);color:var(--amber-text);font-weight:700}
+.box{max-width:440px;margin:60px auto;background:var(--card);border:1px solid var(--border);border-radius:14px;padding:24px}
+.box h2{font-size:18px;margin-bottom:12px}
+.box p{color:var(--muted);line-height:1.5;margin-bottom:12px}
+.box input{width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:10px;margin-bottom:10px}
+.box .err{color:var(--red-text);font-size:13px;min-height:18px}
+.uid{font-family:ui-monospace,Menlo,Consolas,monospace;background:var(--tint);padding:10px 12px;border-radius:10px;word-break:break-all;margin:8px 0 12px;color:var(--ink)}
+.empty{color:var(--muted);padding:40px 0;text-align:center}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;font-size:13px}
+</style>
+</head>
+<body>
+<div class="top">
+  <div><div class="eyebrow">Stock &amp; Orders · data entry</div><h1>Orders to enter</h1></div>
+  <div class="who" id="who"></div>
+</div>
+<div id="root"><div class="empty">Loading…</div></div>
+<div id="toast"></div>
+
+<script>
+/* ============================================================
+   DATA-ENTRY PAGE (computer). Reads the owner's orders from Firebase,
+   lets the data-entry person tick orders as entered and type received
+   quantities. It can only write to users/{owner}/entry/{orderId} — the
+   owner's app applies received quantities to the order and its batch.
+   Nothing business-specific is in this file: the Firebase settings and
+   the owner's account come from the link the owner sends (#k=…) and are
+   kept in this browser only.
+   ============================================================ */
+const FB_BASE = 'https://www.gstatic.com/firebasejs/12.11.0/';
+const LINK_KEY = 'stockOrderEntry_link';
+const WINDOW_DAYS = 30; // orders sent in the last 30 days
+let fb = null, auth = null, db = null, user = null, owner = null;
+const S = { orders: new Map(), entries: new Map(), items: new Map(), suppliers: new Map(), warehouses: new Map(), shipments: new Map(),
+  filter: 'todo', search: '', unsub: [] };
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function toast(t) { $('toast').innerHTML = `<div class="toast">${esc(t)}</div>`; clearTimeout(toast.t); toast.t = setTimeout(() => { $('toast').innerHTML = ''; }, 3000); }
+function localDate(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+function today() { return localDate(new Date()); }
+function cutoff() { const d = new Date(); d.setDate(d.getDate() - WINDOW_DAYS); return localDate(d); }
+function orderDay(o) { return o.expectedDate || (o.placedAt ? localDate(new Date(o.placedAt)) : today()); }
+const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+function dmy(s) { if (!s) return '—'; const [y, m, d] = s.split('-').map(Number); return `${WD[new Date(y, m - 1, d).getDay()]} ${d}/${m}`; }
+function hm(iso) { return iso ? new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : ''; }
+function money(n) { return '$' + (Math.round(Number(n) * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 2 }); }
+
+// Same key as the owner's app: item + batch + shop/warehouse (+ #n for repeats).
+function lineKeys(items) {
+  const seen = {};
+  return (items || []).map((l) => {
+    const base = [l.itemId, l.shipmentId || '', l.toOwnWarehouse ? 'w' : 's'].join('|');
+    seen[base] = (seen[base] || 0) + 1;
+    return seen[base] > 1 ? base + '#' + seen[base] : base;
+  });
+}
+const ordered = (l) => (l.orderedQty != null ? l.orderedQty : l.qty);
+function snapOf(o) {
+  const keys = lineKeys(o.items), m = {};
+  (o.items || []).forEach((l, i) => { m[keys[i]] = { o: Number(ordered(l)) || 0, p: Number(l.price) || 0, n: l.name || '', k: l.pickupWarehouseId || '' }; });
+  return m;
+}
+// What changed since it was marked entered (received quantities don't count).
+function diffSince(o, e) {
+  if (!e || !e.snapJ) return null;
+  let old; try { old = JSON.parse(e.snapJ); } catch (x) { return null; }
+  const now = snapOf(o), changed = {}, removed = [];
+  Object.keys(now).forEach((k) => {
+    const a = old[k], b = now[k];
+    if (!a) changed[k] = { added: true };
+    else if (a.o !== b.o || a.p !== b.p || a.n !== b.n || a.k !== b.k) changed[k] = { was: a };
+  });
+  Object.keys(old).forEach((k) => { if (!now[k]) removed.push({ k, ...old[k] }); });
+  return { changed, removed, any: Object.keys(changed).length > 0 || removed.length > 0 };
+}
+function statusOf(o, e) {
+  if (!e || !e.enteredAt) return 'todo';
+  const d = diffSince(o, e);
+  return d && d.any ? 'changed' : 'done';
+}
+
+/* ---------- start ---------- */
+function readLink() {
+  const m = location.hash.match(/k=([^&]+)/);
+  if (m) {
+    try {
+      const v = JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')))));
+      if (v && v.c && v.o) { localStorage.setItem(LINK_KEY, JSON.stringify(v)); history.replaceState(null, '', location.pathname); return v; }
+    } catch (e) { /* fall through */ }
+  }
+  try { return JSON.parse(localStorage.getItem(LINK_KEY) || 'null'); } catch (e) { return null; }
+}
+
+async function start() {
+  const link = readLink();
+  if (!link) {
+    $('root').innerHTML = `<div class="box"><h2>Link needed</h2><p>Open this page from the link Steven sends you (it starts with this page's address and contains <b>#k=</b>). You only need it once on this computer.</p></div>`;
+    return;
+  }
+  owner = link.o;
+  try {
+    const [A, Au, F] = await Promise.all([import(FB_BASE + 'firebase-app.js'), import(FB_BASE + 'firebase-auth.js'), import(FB_BASE + 'firebase-firestore.js')]);
+    fb = { A, Au, F };
+    const app = A.initializeApp(link.c);
+    auth = Au.getAuth(app);
+    db = F.getFirestore(app);
+  } catch (e) {
+    $('root').innerHTML = `<div class="box"><h2>Couldn't load</h2><p>Check the internet connection and refresh the page.</p><p class="small">${esc(e.message || e)}</p></div>`;
+    return;
+  }
+  fb.Au.onAuthStateChanged(auth, (u) => { user = u; u ? openData() : signInScreen(); });
+}
+
+function signInScreen() {
+  stopListening();
+  $('who').innerHTML = '';
+  $('root').innerHTML = `<div class="box"><h2>Sign in</h2>
+    <p>Use the email and password Steven set up for you.</p>
+    <input id="em" type="email" placeholder="Email" autocomplete="username">
+    <input id="pw" type="password" placeholder="Password" autocomplete="current-password">
+    <button id="go" class="btn pri" style="width:100%;">Sign in</button>
+    <div id="err" class="err" style="margin-top:10px;"></div></div>`;
+  const go = async () => {
+    $('err').textContent = 'Signing in…';
+    try { await fb.Au.signInWithEmailAndPassword(auth, $('em').value.trim(), $('pw').value); }
+    catch (e) { $('err').textContent = /invalid|wrong|not-found/.test(e.code || '') ? 'Email or password not recognised.' : (e.code || e.message); }
+  };
+  $('go').onclick = go;
+  $('pw').onkeydown = (ev) => { if (ev.key === 'Enter') go(); };
+}
+
+function needAccessScreen() {
+  stopListening();
+  $('root').innerHTML = `<div class="box"><h2>Almost there</h2>
+    <p>You're signed in, but Steven still needs to give this login access. Send him this user ID — he pastes it into his app under <b>Setup → Cloud sync → Data-entry page</b>:</p>
+    <div class="uid" id="uidtxt">${esc(user.uid)}</div>
+    <button id="cp" class="btn">Copy user ID</button> <button id="rt" class="btn pri">Try again</button></div>`;
+  $('cp').onclick = () => navigator.clipboard.writeText(user.uid).then(() => toast('Copied'));
+  $('rt').onclick = () => openData();
+}
+
+function stopListening() { S.unsub.forEach((f) => { try { f(); } catch (e) { /* ignore */ } }); S.unsub = []; }
+
+function openData() {
+  stopListening();
+  $('who').innerHTML = `${esc(user.email || '')}<button id="so">Sign out</button>`;
+  $('so').onclick = () => fb.Au.signOut(auth);
+  $('root').innerHTML = '<div class="empty">Loading orders…</div>';
+  const F = fb.F;
+  const col = (name) => F.collection(db, 'users', owner, name);
+  const parseInto = (map) => (snap) => {
+    map.clear();
+    snap.forEach((d) => { try { const v = JSON.parse(d.data().j); if (v && v.id != null) map.set(String(v.id), v); } catch (e) { /* skip */ } });
+    render();
+  };
+  let denied = false;
+  const onErr = (e) => {
+    if (denied) return;
+    if ((e && e.code) === 'permission-denied') { denied = true; needAccessScreen(); } else { toast('Connection problem: ' + ((e && e.code) || e)); }
+  };
+  S.loaded = 0;
+  const watch = (ref, fn) => S.unsub.push(F.onSnapshot(ref, (snap) => { S.loaded++; fn(snap); }, onErr));
+  watch(F.query(col('orders'), F.where('d', '>=', cutoff())), parseInto(S.orders));
+  watch(F.query(col('entry'), F.where('d', '>=', cutoff())), (snap) => { S.entries.clear(); snap.forEach((d) => S.entries.set(d.id, d.data())); render(); });
+  watch(col('items'), parseInto(S.items));
+  watch(col('suppliers'), parseInto(S.suppliers));
+  watch(col('warehouses'), parseInto(S.warehouses));
+  watch(col('shipments'), parseInto(S.shipments));
+}
+
+/* ---------- writes (entry docs only) ---------- */
+async function writeEntry(orderId, fields) {
+  const F = fb.F;
+  const b = F.writeBatch(db);
+  b.set(F.doc(db, 'users', owner, 'entry', orderId), fields, { merge: true });
+  try { await b.commit(); } catch (e) { toast('Not saved: ' + (e.code || e.message)); throw e; }
+}
+function markEntered(o) { return writeEntry(o.id, { d: orderDay(o), enteredAt: new Date().toISOString(), enteredBy: user.email || user.uid, snapJ: JSON.stringify(snapOf(o)) }); }
+function undoEntered(orderId) { const e = S.entries.get(orderId) || {}; return writeEntry(orderId, { d: e.d || today(), enteredAt: null, snapJ: null }); }
+function ackCancelled(orderId) { const e = S.entries.get(orderId) || {}; return writeEntry(orderId, { d: e.d || today(), removedAt: new Date().toISOString() }); }
+function setReceived(o, key, val) {
+  return writeEntry(o.id, { d: orderDay(o), received: { [key]: val }, receivedAt: new Date().toISOString() });
+}
+
+/* ---------- view ---------- */
+function batchText(l) {
+  if (l.shipmentId) {
+    const sh = S.shipments.get(String(l.shipmentId));
+    if (sh) {
+      const wh = sh.warehouseId && S.warehouses.get(String(sh.warehouseId));
+      return `<span class="batch">${esc(sh.header || 'Shipment')}${wh ? ' · ' + esc(wh.name) : ''}</span>`;
+    }
+    return '<span class="batch">Shipment</span>';
+  }
+  if (l.spot) return '<span class="batch spot">Spot (no batch)</span>';
+  return '<span class="small">—</span>';
+}
+function lineRow(o, l, key, e, diff, cancelled) {
+  const it = S.items.get(String(l.itemId));
+  const wh = l.pickupWarehouseId && S.warehouses.get(String(l.pickupWarehouseId));
+  const ch = diff && diff.changed[key];
+  const ord = Number(ordered(l)) || 0;
+  const rec = e && e.received && e.received[key] != null ? e.received[key] : '';
+  const short = rec !== '' && Number(rec) !== ord;
+  const ordCell = ch && ch.was && ch.was.o !== ord ? `<span class="was">${ch.was.o}</span>${ord}` : ord;
+  return `<tr${ch ? ' class="chg"' : ''}>
+    <td class="code">${esc(it && it.itemCode ? it.itemCode : '')}</td>
+    <td>${esc(l.name)}${l.stockName ? ` <span class="small">(stock name: ${esc(l.stockName)})</span>` : ''}${ch && ch.added ? ' <span class="badge b-chg">added</span>' : ''}</td>
+    <td>${batchText(l)}</td>
+    <td class="num">${ordCell}</td>
+    <td class="num">${cancelled ? '' : `<input class="rcv${short ? ' short' : ''}" data-rcv="${esc(o.id)}" data-key="${esc(key)}" value="${esc(rec)}" placeholder="${ord}" inputmode="decimal">`}</td>
+    <td>${esc(l.unit || '')}</td>
+    <td class="num">${Number(l.price) > 0 ? money(l.price) : '<span class="small">no price</span>'}</td>
+    <td>${l.toOwnWarehouse ? '<span class="to to-w">倉 Warehouse</span>' : '<span class="to to-s">舖 Shop</span>'}</td>
+    <td>${wh ? esc(wh.name) : '<span class="small">not set</span>'}</td>
+  </tr>`;
+}
+const HEAD = '<tr><th>Code</th><th>Item</th><th>Batch</th><th class="num">Ordered</th><th class="num">Received</th><th>Unit</th><th class="num">Price</th><th>Goes to</th><th>Pick up from</th></tr>';
+
+function card(o, st) {
+  const e = S.entries.get(String(o.id));
+  const diff = st === 'changed' ? diffSince(o, e) : null;
+  const keys = lineKeys(o.items);
+  const sup = S.suppliers.get(String(o.supplierId));
+  const badge = st === 'todo' ? '<span class="badge b-new">New</span>'
+    : st === 'changed' ? '<span class="badge b-chg">Changed after entering</span>'
+      : `<span class="badge b-done">Entered ✓ ${esc(dmy(localDate(new Date(e.enteredAt))).split(' ')[0])} ${esc(hm(e.enteredAt))}</span>`;
+  const btns = st === 'done'
+    ? `<button class="btn" data-undo="${esc(o.id)}">Undo</button>`
+    : `<button class="btn" data-copy="${esc(o.id)}">Copy</button><button class="btn pri" data-enter="${esc(o.id)}">${st === 'changed' ? 'Mark updated ✓' : 'Mark entered ✓'}</button>`;
+  let ordSum = 0, recSum = 0, anyRec = false;
+  const notes = [];
+  const rows = (o.items || []).map((l, i) => {
+    const ord = Number(ordered(l)) || 0; ordSum += ord;
+    const r = e && e.received && e.received[keys[i]];
+    if (r != null) { anyRec = true; recSum += Number(r); if (Number(r) !== ord) notes.push(`${Number(r) < ord ? (ord - Number(r)) + ' short' : (Number(r) - ord) + ' extra'} on ${l.name} (received ${r} of ${ord})`); } else recSum += ord;
+    return lineRow(o, l, keys[i], e, diff, false);
+  }).join('') + (diff ? diff.removed.map((r) => `<tr class="gone"><td></td><td>${esc(r.n)} <span class="badge b-chg">removed</span></td><td></td><td class="num">${r.o}</td><td colspan="5"></td></tr>`).join('') : '');
+  const sentLine = `Pickup <b>${esc(orderDay(o) === today() ? 'Today ' + dmy(orderDay(o)).split(' ')[1] : dmy(orderDay(o)))}</b> · sent ${esc(hm(o.placedAt))}${sup && sup.isInternalAccount ? ' · own account' : ''}`;
+  return `<div class="card ${st === 'changed' ? 'changed' : st === 'done' ? 'done' : ''}">
+    <div class="head"><span class="sup">${esc(o.supplierName || (sup && sup.name) || '')}</span>${badge}<span class="meta">${sentLine}</span><span class="sp"></span>${btns}</div>
+    <table>${HEAD}${rows}<tr class="tot"><td></td><td>${(o.items || []).length} line${(o.items || []).length === 1 ? '' : 's'}</td><td></td><td class="num">${ordSum}</td><td class="num">${anyRec ? recSum : ''}</td><td colspan="4"></td></tr></table>
+    ${notes.length ? `<div class="foot warn">${notes.map(esc).join(' · ')}</div>` : ''}
+    ${diff ? '<div class="foot">Highlighted lines changed since it was marked entered.</div>' : ''}
+  </div>`;
+}
+
+function cancelledCard(id, e) {
+  let old = {}; try { old = JSON.parse(e.snapJ || '{}'); } catch (x) { /* ignore */ }
+  const rows = Object.values(old).map((r) => `<tr class="gone"><td></td><td>${esc(r.n)}</td><td></td><td class="num">${r.o}</td><td colspan="5"></td></tr>`).join('');
+  return `<div class="card cancelled"><div class="head"><span class="sup">Order removed</span><span class="badge b-chg">Cancelled after entering</span>
+    <span class="meta">Was entered ${esc(dmy(localDate(new Date(e.enteredAt))))} · remove it from the company system</span><span class="sp"></span>
+    <button class="btn pri" data-ack="${esc(id)}">Removed ✓</button></div><table>${HEAD}${rows}</table></div>`;
+}
+
+function render() {
+  if (S.loaded < 6 && !S.renderedOnce) return; // wait for the first answer from each list
+  S.renderedOnce = true;
+  const q = S.search.trim().toLowerCase();
+  const all = [...S.orders.values()].sort((a, b) => String(b.placedAt || '').localeCompare(String(a.placedAt || '')));
+  const withSt = all.map((o) => ({ o, st: statusOf(o, S.entries.get(String(o.id))) }));
+  const cancelled = [...S.entries.entries()].filter(([id, e]) => e.enteredAt && !e.removedAt && !S.orders.has(id));
+  const count = { todo: 0, changed: 0, done: 0 };
+  withSt.forEach((x) => { count[x.st]++; });
+  const match = (o) => !q || [o.supplierName, ...(o.items || []).map((l) => {
+    const it = S.items.get(String(l.itemId)); return `${l.name} ${l.stockName || ''} ${it && it.itemCode ? it.itemCode : ''}`;
+  })].join(' ').toLowerCase().includes(q);
+  const f = S.filter;
+  const shown = withSt.filter((x) => (f === 'all' || x.st === f) && match(x.o));
+  let body = '';
+  if (f === 'cancelled' || (f === 'todo' && cancelled.length)) body += cancelled.map(([id, e]) => cancelledCard(id, e)).join('');
+  if (f !== 'cancelled') {
+    let lastDay = '';
+    shown.forEach(({ o, st }) => {
+      const day = o.placedAt ? localDate(new Date(o.placedAt)) : '';
+      if (day !== lastDay) { body += `<div class="day"${lastDay ? ' style="margin-top:18px;"' : ''}>${day === today() ? 'Today · ' : ''}${esc(dmy(day))}</div>`; lastDay = day; }
+      body += card(o, st);
+    });
+  }
+  if (!body) body = `<div class="empty">${f === 'todo' ? 'All caught up — nothing waiting to be entered.' : 'Nothing here.'}</div>`;
+  const chip = (id, label, n, warn) => `<button class="chip${f === id ? ' on' : ''}${warn ? ' warn' : ''}" data-filter="${id}"><span>${label}</span><span class="n">${n}</span></button>`;
+  const active = document.activeElement;
+  const keep = active && active.dataset && active.dataset.rcv ? { id: active.dataset.rcv, key: active.dataset.key, v: active.value } : null;
+  $('root').innerHTML = `<div class="wrap">
+    <div class="side">
+      <h3>Show</h3>
+      ${chip('todo', 'Not entered yet', count.todo, false)}
+      ${chip('changed', 'Changed after entering', count.changed, count.changed > 0)}
+      ${cancelled.length ? chip('cancelled', 'Cancelled after entering', cancelled.length, true) : ''}
+      ${chip('done', 'Entered', count.done, false)}
+      ${chip('all', 'All orders', all.length, false)}
+      <input id="search" class="search" placeholder="Search item, code or supplier…" value="${esc(S.search)}">
+      <p class="note">New orders appear here as soon as Steven sends them. Type the <b>Received</b> quantity only if it differs from the order — his app then corrects the order and its batch. Tick <b>Mark entered</b> once it's in the company system.</p>
+      <p class="note">Showing orders sent in the last ${WINDOW_DAYS} days.</p>
+    </div>
+    <div class="main">${body}</div></div>`;
+  if (keep) { // don't lose what's being typed when new data arrives
+    const el = document.querySelector(`input[data-rcv="${CSS.escape(keep.id)}"][data-key="${CSS.escape(keep.key)}"]`);
+    if (el) { el.value = keep.v; el.focus(); }
+  }
+  const s = $('search');
+  s.oninput = () => { S.search = s.value; const pos = s.selectionStart; render(); const s2 = $('search'); s2.focus(); s2.setSelectionRange(pos, pos); };
+}
+
+function copyText(o) {
+  const keys = lineKeys(o.items), e = S.entries.get(String(o.id));
+  const rows = (o.items || []).map((l, i) => {
+    const it = S.items.get(String(l.itemId));
+    const sh = l.shipmentId && S.shipments.get(String(l.shipmentId));
+    const wh = l.pickupWarehouseId && S.warehouses.get(String(l.pickupWarehouseId));
+    const rec = e && e.received && e.received[keys[i]] != null ? e.received[keys[i]] : ordered(l);
+    return [it && it.itemCode ? it.itemCode : '', l.name, sh ? sh.header || '' : (l.spot ? 'Spot' : ''), ordered(l), rec, l.unit || '',
+      Number(l.price) > 0 ? l.price : '', l.toOwnWarehouse ? '倉' : '舖', wh ? wh.name : ''].join('\t');
+  });
+  return [`${o.supplierName}\tPickup ${orderDay(o)}`, 'Code\tItem\tBatch\tOrdered\tReceived\tUnit\tPrice\tGoes to\tPick up from', ...rows].join('\n');
+}
+
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest('button');
+  if (!b) return;
+  if (b.dataset.filter) { S.filter = b.dataset.filter; render(); return; }
+  const o = (id) => S.orders.get(id);
+  if (b.dataset.enter) { b.disabled = true; markEntered(o(b.dataset.enter)).then(() => toast('Marked entered')).catch(() => { b.disabled = false; }); return; }
+  if (b.dataset.undo) { undoEntered(b.dataset.undo); return; }
+  if (b.dataset.ack) { ackCancelled(b.dataset.ack); return; }
+  if (b.dataset.copy) { navigator.clipboard.writeText(copyText(o(b.dataset.copy))).then(() => toast('Copied — paste into Excel or the system')); }
+});
+document.addEventListener('change', (ev) => {
+  const t = ev.target;
+  if (!t.dataset || !t.dataset.rcv) return;
+  const order = S.orders.get(t.dataset.rcv);
+  if (!order) return;
+  const raw = t.value.trim();
+  if (raw === '') { setReceived(order, t.dataset.key, null).then(() => toast('Received cleared — same as ordered')); return; }
+  const n = Number(raw);
+  if (!(n >= 0)) { toast('Type a number (0 or more)'); return; }
+  setReceived(order, t.dataset.key, n).then(() => toast('Saved — Steven\'s app will update the order'));
+});
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.dataset && ev.target.dataset.rcv) ev.target.blur(); });
+
+start();
+</script>
+</body>
+</html>
