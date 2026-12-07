@@ -388,7 +388,8 @@ function waNumber(phone) {
 // A supplier's WhatsApp contacts. Older suppliers with a single number count as one contact.
 function supplierContacts(s) {
   if (!s) return [];
-  if (Array.isArray(s.contacts)) return s.contacts.filter((c) => c && String(c.phone || '').replace(/\D/g, ''));
+  // A row with a name but no number is a group: it opens WhatsApp's chat picker.
+  if (Array.isArray(s.contacts)) return s.contacts.filter((c) => c && (String(c.phone || '').replace(/\D/g, '') || c.group));
   return s.whatsapp ? [{ name: '', phone: s.whatsapp }] : [];
 }
 
@@ -4114,7 +4115,7 @@ function renderSupplierForm(m) {
           <tr${c.primary ? ' class="primary"' : ''}>
             <td><button data-contact-primary="${i}" title="${c.primary ? 'Primary contact' : 'Make primary'}" style="font-size:18px;line-height:1;color:${c.primary ? 'var(--amber-strong)' : 'var(--border)'};">★</button></td>
             <td><input type="text" data-contact-name="${i}" value="${escapeHtml(c.name || '')}" placeholder="Name"></td>
-            <td><input type="tel" data-contact-phone="${i}" value="${escapeHtml(c.phone || '')}" placeholder="Number" class="font-mono"></td>
+            <td><input type="tel" data-contact-phone="${i}" value="${escapeHtml(c.phone || '')}" placeholder="${c.group || (c.name && !c.phone) ? 'Group (no number)' : 'Number'}" class="font-mono"></td>
             <td style="text-align:right;"><button data-contact-remove="${i}" title="Remove">${icon('x', 15, 'var(--red-text)')}</button></td>
           </tr>`).join('')}</tbody>
       </table>` : '<p class="text-xs muted" style="margin:4px 0 8px;">No contacts yet — Send will let you pick in WhatsApp.</p>'}
@@ -4123,7 +4124,7 @@ function renderSupplierForm(m) {
         ${('contacts' in navigator && 'ContactsManager' in window) ? '<button data-contact-from-phone class="btn btn-ghost btn-sm">📇 From phone contacts</button>' : ''}
       </div>
     </div>
-    <p class="hint">Tap ★ to make a contact the primary — it's listed first and highlighted when you send. When you send an order you'll be asked which of these to send to, or "Other" to pick in WhatsApp. 8-digit numbers are treated as Hong Kong; otherwise include the country code.</p>
+    <p class="hint">Tap ★ to make a contact the primary — it's listed first and highlighted when you send. When you send an order you'll be asked which of these to send to, or "Other" to pick in WhatsApp. 8-digit numbers are treated as Hong Kong; otherwise include the country code. For a <b>group chat</b>, type its name and leave the number blank — WhatsApp then lets you pick the group.</p>
     ${fieldHtml('Default pickup warehouse', `<select id="f_defaultWarehouseId">
         <option value="">Varies by order</option>
         ${state.warehouses.map((w) => `<option value="${w.id}" ${w.id === d.defaultWarehouseId ? 'selected' : ''}>${escapeHtml(w.name)}</option>`).join('')}
@@ -4233,7 +4234,7 @@ function renderSendToPopup(p) {
           ${contacts.map(({ c, i }) => `
             <button data-send-to="${i}" class="card row-between" style="width:100%;text-align:left;padding:12px 14px;${c.primary ? 'border:2px solid var(--forest);background:var(--green);' : ''}">
               <span class="text-sm" style="font-weight:600;">${c.primary ? '<span style="color:var(--amber-strong);">★</span> ' : ''}${escapeHtml(c.name || 'Contact ' + (i + 1))}${c.primary ? ' <span class="tag" style="background:var(--forest);color:#fff;">Primary</span>' : ''}</span>
-              <span class="text-xs muted font-mono">${escapeHtml(c.phone)}</span>
+              <span class="text-xs muted ${c.group ? '' : 'font-mono'}">${c.group ? 'Group · pick in WhatsApp' : escapeHtml(c.phone)}</span>
             </button>`).join('')}
           <button data-send-to="other" class="card" style="width:100%;text-align:left;padding:12px 14px;">
             <span class="text-sm" style="font-weight:600;">Other</span>
@@ -4466,7 +4467,7 @@ function onPopupClick(e) {
     const group = computeCartGroups().find((g) => g.supplier.id === p.supplierId);
     const c = btn.dataset.sendTo === 'other' ? null : supplierContacts(s)[Number(btn.dataset.sendTo)];
     closePopup();
-    if (group) sendSupplierOrder(group, p.date, c ? c.phone : '');
+    if (group) sendSupplierOrder(group, p.date, c && !c.group ? c.phone : '');
     return;
   }
   if (p.type === 'sendAs') {
@@ -4834,7 +4835,11 @@ function onModalClick(e) {
     saveSupplier({
       id: state.modal.data ? state.modal.data.id : undefined,
       name: d.name.trim(),
-      contacts: (d.contacts || []).map((c) => ({ name: String(c.name || '').trim(), phone: String(c.phone || '').trim(), ...(c.primary ? { primary: true } : {}) })).filter((c) => c.phone.replace(/\D/g, '')),
+      contacts: (d.contacts || []).map((c) => {
+        const name = String(c.name || '').trim(), phone = String(c.phone || '').trim();
+        const isGroup = !phone.replace(/\D/g, '');
+        return { name, phone: isGroup ? '' : phone, ...(isGroup ? { group: true } : {}), ...(c.primary ? { primary: true } : {}) };
+      }).filter((c) => c.name || c.phone),
       whatsapp: '',
       defaultWarehouseId: d.defaultWarehouseId, isInternalAccount: d.isInternalAccount,
       isInternalSupplier: !!d.isInternalSupplier,
