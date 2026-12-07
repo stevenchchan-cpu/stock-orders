@@ -385,6 +385,23 @@ function waNumber(phone) {
   const d = String(phone || '').replace(/\D/g, '');
   return d.length === 8 ? '852' + d : d;
 }
+// Tidy a number for display: "91234567" -> "9123 4567", "85291234567" -> "+852 9123 4567",
+// "8613812345678" -> "+86 138 1234 5678", etc. The digits are what WhatsApp uses.
+function tidyPhone(phone) {
+  const raw = String(phone || '').trim();
+  const d = raw.replace(/\D/g, '');
+  if (!d) return raw;
+  const g4 = (x) => x.replace(/(\d{4})(?=\d)/g, '$1 ');
+  if (d.length === 8) return g4(d);                                   // Hong Kong local
+  if (d.startsWith('852') && d.length === 11) return '+852 ' + g4(d.slice(3));
+  if (d.startsWith('853') && d.length === 11) return '+853 ' + g4(d.slice(3));  // Macau
+  if (d.startsWith('86') && d.length === 13) return `+86 ${d.slice(2, 5)} ${d.slice(5, 9)} ${d.slice(9)}`;
+  if (d.startsWith('61') && d.length === 11) return `+61 ${d.slice(2, 5)} ${d.slice(5, 8)} ${d.slice(8)}`;
+  if (d.startsWith('55') && (d.length === 13 || d.length === 12)) return `+55 ${d.slice(2, 4)} ${d.slice(4, d.length - 4)} ${d.slice(-4)}`;
+  if (d.startsWith('1') && d.length === 11) return `+1 ${d.slice(1, 4)} ${d.slice(4, 7)} ${d.slice(7)}`;
+  if (d.startsWith('44') && d.length === 12) return `+44 ${d.slice(2, 6)} ${d.slice(6)}`;
+  return '+' + d.replace(/(\d)(?=(\d{4})+$)/g, '$1 ');                // anything else: + and groups of 4
+}
 // A supplier's WhatsApp contacts. Older suppliers with a single number count as one contact.
 function supplierContacts(s) {
   if (!s) return [];
@@ -4839,7 +4856,7 @@ function onModalClick(e) {
       contacts: (d.contacts || []).map((c) => {
         const name = String(c.name || '').trim(), phone = String(c.phone || '').trim();
         const isGroup = !phone.replace(/\D/g, '');
-        return { name, phone: isGroup ? '' : phone, ...(isGroup ? { group: true } : {}), ...(c.primary ? { primary: true } : {}) };
+        return { name, phone: isGroup ? '' : tidyPhone(phone), ...(isGroup ? { group: true } : {}), ...(c.primary ? { primary: true } : {}) };
       }).filter((c) => c.name || c.phone),
       whatsapp: '',
       defaultWarehouseId: d.defaultWarehouseId, isInternalAccount: d.isInternalAccount,
@@ -6119,7 +6136,7 @@ function handleQuoteModalClick(btn) {
    BOOTSTRAP
    ============================================================ */
 // Must match CACHE_NAME in sw.js (bumped together on every change).
-const APP_VERSION = 'v76';
+const APP_VERSION = 'v77';
 
 /* Offline helper (service worker) + automatic updates. It was dropped by
    accident in July; without it the phone reloads from GitHub, which can serve
