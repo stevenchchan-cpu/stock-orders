@@ -2687,12 +2687,12 @@ function coverageSegments(sim) {
       const dl = daysFromToday(b.shipment.rentFreeDeadline);
       return b.arriveDay <= day && dl != null && dl <= day && (b.perDay[day] || 0) > 0;
     });
-    // Late shipments (past ETA, not landed) get their own colours: purple when
-    // the day is only covered thanks to late stock, plum when the rent is on a
-    // late batch.
-    if (rentingBatches.length) return rentingBatches.every((b) => isLateShipment(b.shipment)) ? 'lateRent' : 'rent';
-    const lateStock = sim.batches.reduce((sum, b) => sum + (b.shipment && isLateShipment(b.shipment) && b.arriveDay <= day ? (b.perDay[day] || 0) : 0), 0);
-    return lateStock > 0 && row.balance - lateStock <= 0 ? 'late' : 'covered';
+    // Shipments not yet landed get their own colours (7 Dec 2026): blue when
+    // the day is only covered by stock still to arrive, purple when the rent
+    // is on a batch that hasn't landed yet. Landed stock keeps green / amber.
+    if (rentingBatches.length) return rentingBatches.every((b) => !b.shipment.received) ? 'transitRent' : 'rent';
+    const transitStock = sim.batches.reduce((sum, b) => sum + (b.shipment && !b.shipment.received && b.arriveDay <= day ? (b.perDay[day] || 0) : 0), 0);
+    return transitStock > 0 && row.balance - transitStock <= 0 ? 'transit' : 'covered';
   };
   const segs = [];
   let start = 0;
@@ -2705,12 +2705,12 @@ function coverageSegments(sim) {
   return segs;
 }
 
-const COVERAGE_COLORS = { covered: 'var(--forest)', rent: 'var(--amber-strong)', gap: '#C0503A', late: '#8A63C4', lateRent: '#B84C8C' };
-// Legend entries for the late colours, shown only when a late shipment is in play.
-function lateLegendHtml(size) {
+const COVERAGE_COLORS = { covered: 'var(--forest)', rent: 'var(--amber-strong)', gap: '#C0503A', transit: '#3B7EA1', transitRent: '#8A63C4' };
+// Legend entries for the not-yet-landed colours.
+function transitLegendHtml(size) {
   const sw = (c) => `<span style="width:${size}px;height:${size}px;border-radius:2px;background:${c};display:inline-block;"></span>`;
-  return `<span class="text-xs row" style="gap:4px;align-items:center;">${sw(COVERAGE_COLORS.late)} Covered by late shipment</span>
-    <span class="text-xs row" style="gap:4px;align-items:center;">${sw(COVERAGE_COLORS.lateRent)} Rent on late shipment</span>`;
+  return `<span class="text-xs row" style="gap:4px;align-items:center;">${sw(COVERAGE_COLORS.transit)} Covered, not landed yet</span>
+    <span class="text-xs row" style="gap:4px;align-items:center;">${sw(COVERAGE_COLORS.transitRent)} Rent, not landed yet</span>`;
 }
 
 // Horizontal coverage bar — no Y axis, just "am I covered on this date".
@@ -2725,7 +2725,7 @@ function renderCoverageBar(sim, opts = {}) {
   const x = (d) => (d / lastDay) * w;
 
   const rects = coverageSegments(sim).map((s) =>
-    `<rect x="${x(s.from).toFixed(1)}" y="0" width="${Math.max(0.7, x(s.to + 1) - x(s.from)).toFixed(1)}" height="${height}" fill="${COVERAGE_COLORS[s.state]}" opacity="${s.state === 'covered' || s.state === 'late' ? 0.85 : 1}"/>`
+    `<rect x="${x(s.from).toFixed(1)}" y="0" width="${Math.max(0.7, x(s.to + 1) - x(s.from)).toFixed(1)}" height="${height}" fill="${COVERAGE_COLORS[s.state]}" opacity="${s.state === 'covered' || s.state === 'transit' ? 0.85 : 1}"/>`
   ).join('');
 
   // Month boundaries as faint ticks; labelled when asked.
@@ -2752,7 +2752,7 @@ function renderCoverageBar(sim, opts = {}) {
 function riskMonths(sim) {
   const out = { gap: new Set(), rent: new Set() };
   coverageSegments(sim).forEach((seg) => {
-    if (seg.state === 'covered' || seg.state === 'late') return;
+    if (seg.state === 'covered' || seg.state === 'transit') return;
     const key = seg.state === 'gap' ? 'gap' : 'rent';
     for (let d = seg.from; d <= seg.to; d++) {
       const dt = new Date();
@@ -2852,7 +2852,7 @@ function renderRunwayTab() {
             <div class="text-xs truncate muted">${detail}</div>
           </div>
           <div class="shrink0" style="text-align:right;">
-            ${state.shipments.some((x) => x.itemId === item.id && isLateShipment(x) && shipmentRemaining(x) > 0) ? `<span class="tag" style="background:${LATE_BG};color:${LATE_COLOR};font-weight:700;margin-right:4px;">Late</span>` : ''}<span class="tag" style="background:${meta.bg};color:${meta.text};font-weight:600;">${meta.label}</span>
+            <span class="tag" style="background:${meta.bg};color:${meta.text};font-weight:600;">${meta.label}</span>
             ${wac ? `<div class="font-mono" style="font-size:11px;font-weight:600;color:var(--forest);margin-top:3px;">avg ${fmtMoney(wac.avg)}</div>` : ''}
           </div>
         </div>
@@ -2871,7 +2871,7 @@ function renderRunwayTab() {
         <span class="text-xs row" style="gap:4px;align-items:center;"><span style="width:10px;height:10px;border-radius:2px;background:var(--forest);opacity:.85;display:inline-block;"></span> Covered</span>
         <span class="text-xs row" style="gap:4px;align-items:center;"><span style="width:10px;height:10px;border-radius:2px;background:var(--amber-strong);display:inline-block;"></span> Rent accruing</span>
         <span class="text-xs row" style="gap:4px;align-items:center;"><span style="width:10px;height:10px;border-radius:2px;background:#C0503A;display:inline-block;"></span> No stock</span>
-        ${state.shipments.some((x) => isLateShipment(x) && shipmentRemaining(x) > 0) ? lateLegendHtml(10) : ''}
+        ${transitLegendHtml(10)}
       </div>
       ${rowsData.length === 0
         ? `<p class="text-sm muted" style="padding:20px 0;text-align:center;">No Key SKUs with that risk in that month.</p>`
@@ -3002,13 +3002,13 @@ function renderRunwayDetailModal(m) {
 
       const late = isLateShipment(s);
       return `
-      <div class="card" style="padding:12px;${late ? `border-left:4px solid ${LATE_COLOR};background:${LATE_BG};` : ''}">
+      <div class="card" style="padding:12px;">
         <div class="row" style="gap:8px;">
           <button data-edit-shipment="${s.id}" class="flex1" style="text-align:left;min-width:0;">
             <div class="text-sm truncate" style="font-weight:600;">${s.header ? escapeHtml(s.header) : (supplier ? escapeHtml(supplier.name) : 'Shipment')}</div>
             <div class="text-xs muted truncate">${physicalRemaining(s)}${unitStr} left of ${s.quantity}${s.askingPrice ? ` · $${s.askingPrice}` : ''}${supplier && s.header ? ' · ' + escapeHtml(supplier.name) : ''}</div>
           </button>
-          <button data-toggle-received="${s.id}" class="btn-sm shrink0" style="background:${landed ? 'var(--green)' : late ? '#fff' : 'var(--tint)'};color:${landed ? 'var(--forest)' : late ? LATE_COLOR : '#3B7EA1'};${late ? `border:1.5px solid ${LATE_COLOR};font-weight:700;` : ''}">${landed ? 'Landed' : late ? 'Late' : 'In transit'}</button>
+          <button data-toggle-received="${s.id}" class="btn-sm shrink0" style="background:${landed ? 'var(--green)' : 'var(--tint)'};color:${landed ? 'var(--forest)' : '#3B7EA1'};">${landed ? 'Landed' : 'In transit'}</button>
         </div>
         <div class="text-xs" style="margin-top:8px;line-height:1.7;color:var(--muted);">
           ${b.farOut
@@ -3016,7 +3016,7 @@ function renderRunwayDetailModal(m) {
             : landed
             ? `In the warehouse now · lasts until <strong style="color:var(--ink);">${lastsUntil}</strong>`
             : late
-              ? `<span style="color:${LATE_COLOR};font-weight:700;">Late</span> — was due ${formatDateLabel(s.etaOriginal)}, now expected today (moves forward each day). Tap “Late” once it's in the warehouse · lasts until <strong style="color:var(--ink);">${lastsUntil}</strong>`
+              ? `<span style="color:var(--amber-strong);font-weight:600;">Late</span> — was due ${formatDateLabel(s.etaOriginal)}, now expected today (moves forward each day). Tap “In transit” once it's in the warehouse · lasts until <strong style="color:var(--ink);">${lastsUntil}</strong>`
               : b.overdue
               ? `<span style="color:var(--amber-strong);font-weight:600;">Not marked landed yet</span> — ETA was ${s.etaDate ? formatDateLabel(s.etaDate) : 'not set'}. Tap “In transit” once it's in the warehouse · lasts until <strong style="color:var(--ink);">${lastsUntil}</strong>`
               : `Arrives <strong style="color:var(--ink);">${roughDateLabel(b.arriveDay)}</strong> · lasts until <strong style="color:var(--ink);">${lastsUntil}</strong>`}
@@ -3073,7 +3073,7 @@ function renderRunwayDetailModal(m) {
       <span class="text-xs row" style="gap:4px;align-items:center;"><span style="width:9px;height:9px;border-radius:2px;background:var(--forest);opacity:.85;display:inline-block;"></span> Covered</span>
       <span class="text-xs row" style="gap:4px;align-items:center;"><span style="width:9px;height:9px;border-radius:2px;background:var(--amber-strong);display:inline-block;"></span> Rent accruing</span>
       <span class="text-xs row" style="gap:4px;align-items:center;"><span style="width:9px;height:9px;border-radius:2px;background:#C0503A;display:inline-block;"></span> No stock</span>
-      ${state.shipments.some((x) => x.itemId === item.id && isLateShipment(x) && shipmentRemaining(x) > 0) ? lateLegendHtml(9) : ''}
+      ${transitLegendHtml(9)}
     </div>
 
     <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:18px;">${alerts}</div>
@@ -3213,10 +3213,8 @@ function defaultRentFreeDeadline(etaDate) {
    one month from today (same rule as above). Runs when the app opens, when it
    comes back on screen, and after a shipment is saved — so a late batch's ETA
    rolls forward a day at a time until it's marked Landed. The first missed
-   ETA is kept in etaOriginal; such batches show in purple as "Late".
+   ETA is kept in etaOriginal and shown on the batch card.
    Shipments with no ETA, or with nothing left, are left alone. */
-const LATE_COLOR = '#7A4FB0';
-const LATE_BG = '#F1EBF8';
 function isLateShipment(s) { return !!(s && !s.received && s.etaOriginal); }
 function rollLateShipments() {
   const today = todayStr();
