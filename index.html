@@ -2909,9 +2909,8 @@ function renderRunwayDetailModal(m) {
   const rentExposures = rentExposuresForItem(item, state.shipments, sim);
   const lifecycle = batchLifecycle(sim);
   const burn = effectiveBurn(item);
-  const autoBurn = autoBurnRate(item.id);
-  const usingAuto = !!(autoBurn && autoBurn > 0);
-  const bw = itemBurnWindow(item.id, null, new Set(state.suppliers.filter((s) => s.isInternalSupplier).map((s) => s.id)));
+  const burnDays = itemBurnDays(item);
+  const bw = itemBurnWindow(item.id, null, new Set(state.suppliers.filter((s) => s.isInternalSupplier).map((s) => s.id)), burnDays);
   const unitStr = item.unit ? ' ' + escapeHtml(item.unit) : '';
 
   const atWarehouse = rows.length ? rows[0].balance : 0;
@@ -2921,12 +2920,12 @@ function renderRunwayDetailModal(m) {
   const nearOutages = outages.filter(([s]) => s <= ALERT_WINDOW_DAYS);
 
   const burnLabel = burn ? `${Math.round(burn * 10) / 10}/day` : 'not set';
-  const runsOutLabel = !burn ? 'set a burn rate' : firstOut != null ? roughDateLabel(firstOut) : 'past 5 months';
+  const runsOutLabel = !burn ? 'no burn rate' : firstOut != null ? roughDateLabel(firstOut) : 'past 5 months';
 
   /* --- Headline: the one-line answer --- */
   let headline;
   if (!burn) {
-    headline = `<div class="text-sm">Add a daily burn rate (or send some orders) to project this item.</div>`;
+    headline = `<div class="text-sm">${bw ? `No orders for this item in the last ${burnDays} days, so there's no burn rate to project from. Try a longer period.` : `Not enough order history yet to work out a burn rate (needs ${Math.min(burnDays, MIN_HISTORY_DAYS)} days).`}</div>`;
   } else if (firstOut == null) {
     headline = `<div class="text-sm">Covered for the next 5 months at ${burnLabel}.</div>`;
   } else {
@@ -3038,11 +3037,13 @@ function renderRunwayDetailModal(m) {
           style="width:66px;padding:6px 8px;border-radius:8px;border:1.5px solid var(--forest);background:#F2F7F5;color:var(--forest);font-weight:700;font-size:15px;">
       </div>
       <div>
-        <div class="text-xs muted mb1">${usingAuto ? 'Manual (backup)' : 'Burn /day'}</div>
-        <input type="number" inputmode="decimal" data-daily-burn-for="${item.id}" value="${item.dailyBurn ?? 0}" class="font-mono"
-          style="width:62px;padding:6px 8px;border-radius:8px;border:1.5px solid var(--forest);background:#F2F7F5;color:var(--forest);font-weight:700;font-size:15px;${usingAuto ? 'opacity:.55;' : ''}">
+        <div class="text-xs muted mb1">Burn over</div>
+        <select data-burn-days-for="${item.id}" class="font-mono"
+          style="width:auto;padding:6px 8px;border-radius:8px;border:1.5px solid var(--forest);background:#F2F7F5;color:var(--forest);font-weight:700;font-size:15px;">
+          ${BURN_WINDOW_OPTIONS.map((n) => `<option value="${n}" ${n === burnDays ? 'selected' : ''}>${n} days</option>`).join('')}
+        </select>
       </div>
-      <div><div class="text-xs muted">Avg /day${bw ? ` (${bw.partial ? '≈' : ''}${bw.days}d)` : ''}</div><div class="font-mono text-sm" style="font-weight:700;${usingAuto ? 'color:var(--forest);' : ''}">${usingAuto ? Math.round(autoBurn * 10) / 10 : (bw ? '0 — using manual' : `need ${MIN_HISTORY_DAYS}d history`)}</div></div>
+      <div><div class="text-xs muted">Burn /day${bw && (bw.partial || bw.days < burnDays) ? ` (${bw.partial ? '≈' : ''}${bw.days}d)` : ''}</div><div class="font-mono text-sm" style="font-weight:700;color:var(--forest);">${burn ? Math.round(burn * 10) / 10 : (bw ? '0' : `need ${Math.min(burnDays, MIN_HISTORY_DAYS)}d history`)}</div></div>
       <div><div class="text-xs muted">At warehouse</div><div class="font-mono text-sm" style="font-weight:700;">${atWarehouse}</div></div>
       ${(() => { const w = weightedAvgCost(item); return `<div><div class="text-xs muted">Avg cost</div><div class="font-mono text-sm" style="font-weight:700;color:var(--forest);">${w ? fmtMoney(w.avg) : '—'}</div></div>`; })()}
       ${inTransitNow > 0 ? `<div><div class="text-xs muted">In transit</div><div class="font-mono text-sm" style="font-weight:700;color:#3B7EA1;">${inTransitNow}</div></div>` : ''}
@@ -3702,18 +3703,26 @@ function revertDrawdownsForOrder(order) {
   }));
 }
 
-/* ---- Auto burn rate: average daily order quantity over the last 60 days.
+/* ---- Burn rate: average daily order quantity over the last 7, 14, 30 or 60
+   days (chosen per item on the Runway tab, default 60; saved as burnDays).
    Divides by the days of history actually present (from the first order the
-   app has on record, capped at 60) — not a fixed 60 — so a young history
-   doesn't understate burn. Orders from suppliers ticked "Internal supplier"
-   are skipped. Needs at least MIN_HISTORY_DAYS of history,
-   otherwise returns null and the manual figure is used. ---- */
+   app has on record, capped at the window) — not a fixed figure — so a young
+   history doesn't understate burn. Orders from suppliers ticked "Internal
+   supplier" are skipped. Needs at least MIN_HISTORY_DAYS of history (or the
+   whole window, if the window is shorter), otherwise there's no burn rate.
+   There is no manual burn figure any more (removed 7 Dec 2026). ---- */
 const BURN_WINDOW_DAYS = 60;
+const BURN_WINDOW_OPTIONS = [7, 14, 30, 60];
 const MIN_HISTORY_DAYS = 14;
+function itemBurnDays(item) {
+  const n = Number(item && item.burnDays);
+  return BURN_WINDOW_OPTIONS.includes(n) ? n : BURN_WINDOW_DAYS;
+}
 function orderDateStr(o) {
   return o.expectedDate || (o.placedAt ? toLocalDateStr(new Date(o.placedAt)) : '');
 }
-function burnWindow() {
+function burnWindow(windowDays) {
+  windowDays = windowDays || BURN_WINDOW_DAYS;
   const today = todayStr();
   let earliest = '';
   state.orders.forEach((o) => {
@@ -3722,12 +3731,12 @@ function burnWindow() {
   });
   if (!earliest) return null;
   const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - (BURN_WINDOW_DAYS - 1));
+  cutoff.setDate(cutoff.getDate() - (windowDays - 1));
   const cutoffStr = toLocalDateStr(cutoff);
   const start = earliest > cutoffStr ? earliest : cutoffStr;
   const days = -daysFromToday(start) + 1; // inclusive of today
-  if (days < MIN_HISTORY_DAYS) return null;
-  return { start, end: today, days };
+  if (days < Math.min(windowDays, MIN_HISTORY_DAYS)) return null;
+  return { start, end: today, days, windowDays };
 }
 /* Newer items: if an item's first order (in the 90 days of orders kept) is
    inside the 60-day window, average over the days since that first order
@@ -3746,17 +3755,18 @@ function itemFirstOrderDate(itemId, excluded) {
   });
   return first;
 }
-function itemBurnWindow(itemId, win, excluded) {
-  win = win || burnWindow();
+function itemBurnWindow(itemId, win, excluded, windowDays) {
+  win = win || burnWindow(windowDays);
   if (!win) return null;
   const first = itemFirstOrderDate(itemId, excluded);
   if (!first || first <= win.start) return { ...win, partial: false };
-  const days = Math.max(ITEM_MIN_DAYS, -daysFromToday(first) + 1);
+  const floor = Math.min(ITEM_MIN_DAYS, win.windowDays || BURN_WINDOW_DAYS);
+  const days = Math.min(win.days, Math.max(floor, -daysFromToday(first) + 1));
   return { start: first, end: win.end, days, partial: true };
 }
-function autoBurnRate(itemId) {
+function autoBurnRate(itemId, windowDays) {
   const excluded = new Set(state.suppliers.filter((s) => s.isInternalSupplier).map((s) => s.id));
-  const win = itemBurnWindow(itemId, null, excluded);
+  const win = itemBurnWindow(itemId, null, excluded, windowDays);
   if (!win) return null;
   const total = state.orders.reduce((sum, o) => {
     const d = orderDateStr(o);
@@ -3824,14 +3834,10 @@ function suggestedQty(base, itemId, alreadyOrdered) {
   return { qty: Math.max(1, Math.round(need)), avg };
 }
 
-/* ---- Burn rate.
-   Uses the auto 60-day average when there's enough history and the item was
-   actually ordered in that window; otherwise falls back to the manual
-   "Burn /day" figure on the item. ---- */
+/* ---- Burn rate used by the runway: the item's own window (7/14/30/60 days).
+   0 if there isn't enough history or no orders in that window. ---- */
 function effectiveBurn(item) {
-  const auto = autoBurnRate(item.id);
-  if (auto && auto > 0) return auto;
-  return Number(item.dailyBurn) || 0;
+  return autoBurnRate(item.id, itemBurnDays(item)) || 0;
 }
 
 /* ---- Data pruning: keeps localStorage lean so the app stays fast for years.
@@ -4105,7 +4111,7 @@ function renderItemForm(m) {
       <span class="text-sm">Track as Key SKU (contracts, rent deadlines, runway)</span>
     </label>
     <p class="hint" style="margin-top:-8px;">Turn this on only for items with pre-booked shipments or storage rent to watch. Everything else stays simple — par vs. stock, no extra tracking.</p>
-    ${d.keySku ? `<p class="hint" style="margin-top:-8px;">Set the daily burn rate on the Runway tab, where you can see its effect as you adjust it.</p>` : ''}
+    ${d.keySku ? `<p class="hint" style="margin-top:-8px;">The burn rate is worked out from your orders. Pick the period (7, 14, 30 or 60 days) on the Runway tab.</p>` : ''}
     ${!canSave ? `<p class="warn-hint">${!d.name.trim() ? 'Enter an item name to save.' : 'Choose a supplier to save.'}</p>` : ''}
     <div class="row gap2 mt2">
       <button data-close-modal class="btn" style="background:var(--tint);color:var(--muted);width:auto;padding:10px 16px;">Cancel</button>
@@ -5012,10 +5018,10 @@ function onModalChange(e) {
   if (t.id === 'f_varyByDay') { refreshItemDraftFromDom(); renderModal(); return; }
   if (t.id === 'f_keySku' && state.modal.type === 'item') { refreshItemDraftFromDom(); renderModal(); return; }
   if (t.id === 'f_supplierId' && state.modal.type === 'item') { refreshItemDraftFromDom(); renderModal(); return; }
-  if (t.dataset && t.dataset.dailyBurnFor) {
-    const id = t.dataset.dailyBurnFor;
-    const val = parseFloat(t.value) || 0;
-    updateItems(state.items.map((i) => (i.id === id ? { ...i, dailyBurn: val } : i)));
+  if (t.dataset && t.dataset.burnDaysFor) {
+    const id = t.dataset.burnDaysFor;
+    const val = parseInt(t.value, 10);
+    updateItems(state.items.map((i) => (i.id === id ? { ...i, burnDays: BURN_WINDOW_OPTIONS.includes(val) ? val : BURN_WINDOW_DAYS } : i)));
     renderModal(); // refresh the projection with the new rate, stay on this view
     return;
   }
