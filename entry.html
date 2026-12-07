@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex">
 <title>Orders to enter</title>
 <style>
-:root{--forest:#18443D;--forest-light:#9CC4BC;--cream:#FAF8F2;--card:#FFF;--border:#E4DDD0;--ink:#20241F;--muted:#6B6457;--faint:#A39C8C;--tint:#F4F0E8;--amber-bg:#F6E3D3;--amber-border:#E8B98A;--amber-text:#7A3E0E;--red-text:#B3402A;--green:#DCEAE6;}
+:root{--amber-strong:#C2710A;--forest:#18443D;--forest-light:#9CC4BC;--cream:#FAF8F2;--card:#FFF;--border:#E4DDD0;--ink:#20241F;--muted:#6B6457;--faint:#A39C8C;--tint:#F4F0E8;--amber-bg:#F6E3D3;--amber-border:#E8B98A;--amber-text:#7A3E0E;--red-text:#B3402A;--green:#DCEAE6;}
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,"Segoe UI","Noto Sans TC","PingFang HK","Microsoft JhengHei",sans-serif;background:var(--cream);color:var(--ink);font-size:14px}
 button{font:inherit;cursor:pointer}
@@ -16,15 +16,15 @@ input{font:inherit}
 h1{font-size:22px;font-weight:700;margin-top:2px}
 .who{font-size:13px;color:var(--forest-light);text-align:right}
 .who button{background:none;border:none;color:var(--forest-light);text-decoration:underline;margin-left:8px}
-.wrap{display:flex;gap:24px;padding:24px 32px;align-items:flex-start}
-.side{width:230px;flex-shrink:0;position:sticky;top:16px}
+.wrap{display:flex;gap:16px;padding:16px 20px;align-items:flex-start}
+.side{width:170px;flex-shrink:0;position:sticky;top:16px}
 .side h3{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:0 0 8px}
-.chip{display:flex;justify-content:space-between;width:100%;padding:9px 12px;border-radius:10px;margin-bottom:6px;background:var(--card);border:1px solid var(--border);font-weight:500;color:var(--ink);text-align:left}
+.chip{display:flex;justify-content:space-between;gap:6px;width:100%;padding:7px 10px;border-radius:9px;margin-bottom:5px;font-size:13px;background:var(--card);border:1px solid var(--border);font-weight:500;color:var(--ink);text-align:left}
 .chip.on{background:var(--forest);color:#fff;border-color:var(--forest)}
 .chip .n{font-weight:700}
 .chip.warn:not(.on) .n{color:var(--amber-text)}
-.search{width:100%;padding:9px 12px;border:1px solid var(--border);border-radius:10px;background:#fff;margin:18px 0 6px}
-.note{font-size:12px;color:var(--faint);margin-top:14px;line-height:1.5}
+.search{width:100%;padding:7px 10px;font-size:13px;border:1px solid var(--border);border-radius:10px;background:#fff;margin:18px 0 6px}
+.note{font-size:11.5px;color:var(--faint);margin-top:10px;line-height:1.45}
 .main{flex:1;min-width:0}
 .day{font-size:12px;font-weight:700;color:var(--muted);letter-spacing:.06em;text-transform:uppercase;margin:2px 0 8px}
 .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:10px 14px;margin-bottom:10px}
@@ -57,7 +57,7 @@ tr.gone td{text-decoration:line-through;color:var(--faint)}
 .tot td{border-bottom:none;font-weight:700;padding-top:6px}
 .foot{font-size:12px;color:var(--muted);margin-top:4px}
 .foot.warn{color:var(--amber-text)}
-.batch{font-size:12px;padding:1px 6px;border-radius:5px;background:var(--tint);white-space:nowrap;display:inline-block;max-width:170px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.batch{font-size:12px;padding:1px 6px;border-radius:5px;background:var(--tint);white-space:nowrap;display:inline-block;max-width:150px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
 .batch.spot{color:var(--muted);font-style:italic;background:none;padding:0}
 .rcv{width:46px;padding:2px 5px;border:1px solid var(--border);border-radius:8px;text-align:right;font-family:ui-monospace,Menlo,Consolas,monospace;background:#fff}
 .rcv.short{border-color:var(--amber-border);background:var(--amber-bg);color:var(--amber-text);font-weight:700}
@@ -278,8 +278,17 @@ function batchText(l) {
     const sh = S.shipments.get(String(l.shipmentId));
     if (sh) {
       const wh = sh.warehouseId && S.warehouses.get(String(sh.warehouseId));
-      const t = `${sh.header || 'Shipment'}${wh ? ' · ' + wh.name : ''}`;
-      return `<span class="batch" title="${esc(t)}">${esc(t)}</span>`;
+      // How much is left in that batch, and when its rent-free time ends.
+      const left = Math.round(((Number(sh.quantity) || 0) - (Number(sh.drawnDown) || 0)) * 1000) / 1000;
+      const name = `${sh.header || 'Shipment'}${wh ? ' · ' + wh.name : ''}`;
+      let rf = '';
+      if (sh.rentFreeDeadline) {
+        const [, m, d] = sh.rentFreeDeadline.split('-').map(Number);
+        const days = Math.round((new Date(sh.rentFreeDeadline + 'T00:00') - new Date(today() + 'T00:00')) / 864e5);
+        const col = days < 0 ? 'var(--red-text)' : days <= 7 ? 'var(--amber-strong)' : 'var(--muted)';
+        rf = ` <span style="color:${col};">· ${d}/${m}</span>`;
+      }
+      return `<span class="batch" title="${esc(name)}${sh.rentFreeDeadline ? ' — rent-free until ' + esc(sh.rentFreeDeadline) : ''}"><b>${left}</b> left${rf}</span>`;
     }
     return '<span class="batch">Shipment</span>';
   }
@@ -305,7 +314,7 @@ function lineRow(o, l, key, e, diff, cancelled) {
     <td class="q">${wh ? esc(wh.name) : '<span class="small">—</span>'}</td>
   </tr>`;
 }
-const HEAD = '<tr><th class="q">Code</th><th>Item</th><th>Batch</th><th class="num q">Qty</th><th class="num q">Rcvd</th><th class="num q">Price</th><th class="q">To</th><th class="q">Pickup</th></tr>';
+const HEAD = '<tr><th class="q">Code</th><th>Item</th><th title="Left in the batch · rent-free end date">Batch left · RF</th><th class="num q">Qty</th><th class="num q">Rcvd</th><th class="num q">Price</th><th class="q">To</th><th class="q">Pickup</th></tr>';
 
 function card(o, st) {
   const e = S.entries.get(String(o.id));
@@ -388,7 +397,7 @@ function render() {
       ${chip('done', 'Entered', count.done, false)}
       ${chip('all', 'All orders', all.length, false)}
       </div>
-      <input id="search" class="search" placeholder="Search item, code or supplier…" value="${esc(S.search)}">
+      <input id="search" class="search" placeholder="Search item, code, supplier" value="${esc(S.search)}">
       <p class="note">New orders appear here as soon as Steven sends them. Type the <b>Received</b> quantity only if it differs from the order — his app then corrects the order and its batch. Tick <b>Mark entered</b> once it's in the company system.</p>
       <p class="note">Showing orders sent in the last ${WINDOW_DAYS} days.${startDay() ? ` Counting orders sent from ${esc(dmy(startDay()))} on · <button class="linkbtn" data-start="">count all again</button>` : ''}</p>
     </div>
