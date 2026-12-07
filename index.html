@@ -1367,7 +1367,7 @@ async function cloudOlderPurchases(itemId) {
    The data-entry person ticks orders as entered and types received
    quantities; those land in users/{uid}/entry/{orderId}. This phone applies
    received quantities to the order (and so to its batch) and shows a ✓.
-   People get access through users/{uid}/viewers/{theirUid}. */
+   Who may use it is set by email in the Firestore rules. */
 // Same line key as entry.html: item + batch + shop/warehouse (+ #n for repeats).
 function entryLineKeys(items) {
   const seen = {};
@@ -1463,34 +1463,8 @@ function entryPageLink() {
   const b64 = btoa(unescape(encodeURIComponent(payload))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   return location.origin + location.pathname.replace(/[^/]*$/, '') + 'entry.html#k=' + b64;
 }
-async function loadViewers() {
-  const F = cloud.fb.fs;
-  const snap = await F.getDocs(cloudColl('viewers'));
-  const out = [];
-  snap.forEach((d) => out.push({ uid: d.id, ...(d.data() || {}) }));
-  cloud.viewers = out;
-  return out;
-}
 function renderEntrySetup() {
-  const v = cloud.viewers;
-  const list = v == null ? '<div class="text-xs muted">Loading…</div>'
-    : v.length === 0 ? '<div class="text-xs muted">Nobody has access yet.</div>'
-      : v.map((x) => `<div class="row-between" style="gap:8px;padding:6px 0;border-top:1px solid var(--border);">
-          <div class="text-xs" style="min-width:0;"><b>${escapeHtml(x.label || 'Data entry')}</b> <span class="faint" style="word-break:break-all;">${escapeHtml(x.uid)}</span></div>
-          <button data-viewer-remove="${escapeHtml(x.uid)}" class="btn-sm" style="color:var(--red-text);background:var(--red-bg);">Remove</button></div>`).join('');
-  return `
-    <div class="section-label" style="margin-top:16px;">Data-entry page</div>
-    <div class="card mb2">
-      <p class="text-xs muted mb2">A page for the person who keys orders into the company system (on a computer). They see every order as you send it, tick it as entered, and can type received quantities — this phone then corrects the order and its batch.</p>
-      <button data-entry-link class="btn btn-soft mb2" style="width:100%;font-size:13px;">Copy link for the data-entry page</button>
-      <div class="text-xs muted" style="margin-bottom:4px;">People with access</div>
-      ${list}
-      <div class="row gap2" style="margin-top:8px;">
-        <input id="viewerUidInput" type="text" placeholder="Paste their user ID" style="flex:1;min-width:0;">
-        <button data-viewer-add class="btn btn-primary" style="font-size:13px;">Add</button>
-      </div>
-      <p class="text-xs faint" style="margin-top:6px;">They see their user ID on the page after signing in.</p>
-    </div>`;
+  return `<button data-entry-link class="text-xs" style="background:none;border:none;color:var(--forest);text-decoration:underline;padding:0;margin:4px 0 12px;">Copy data-entry page link</button>`;
 }
 
 /* ---------- boot ---------- */
@@ -1692,35 +1666,12 @@ async function cloudSwitchToLocal() {
 }
 
 function handleCloudClick(btn) {
-  if (btn.hasAttribute('data-toggle-cloud')) {
-    state.showCloud = !state.showCloud; renderTab();
-    if (state.showCloud && CLOUD_MODE && cloud.user) loadViewers().then(() => { if (state.showCloud) renderTab(); }).catch(() => {});
-    return true;
-  }
+  if (btn.hasAttribute('data-toggle-cloud')) { state.showCloud = !state.showCloud; renderTab(); return true; }
   if (btn.hasAttribute('data-entry-link')) {
     const link = entryPageLink();
     (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject())
       .then(() => showToast('Link copied — send it to them (WhatsApp/email). Open it on their computer.', 6000))
       .catch(() => { prompt('Copy this link:', link); });
-    return true;
-  }
-  if (btn.hasAttribute('data-viewer-add')) {
-    const el = document.getElementById('viewerUidInput');
-    const id = (el && el.value || '').trim();
-    if (!/^[A-Za-z0-9]{20,40}$/.test(id)) { showToast('That doesn\'t look like a user ID — copy it from their page.'); return true; }
-    if (id === cloud.user.uid) { showToast('That\'s your own ID.'); return true; }
-    const F = cloud.fb.fs; const b = F.writeBatch(cloud.db);
-    b.set(F.doc(cloudColl('viewers'), id), { label: 'Data entry', addedAt: new Date().toISOString() });
-    b.commit().then(loadViewers).then(() => { renderTab(); showToast('Access given. They can tap Try again on their page.'); })
-      .catch((e) => showToast('⚠️ ' + cloudErrorText(e)));
-    return true;
-  }
-  if (btn.dataset.viewerRemove) {
-    if (!confirm('Remove this person\'s access to your orders?')) return true;
-    const F = cloud.fb.fs; const b = F.writeBatch(cloud.db);
-    b.delete(F.doc(cloudColl('viewers'), btn.dataset.viewerRemove));
-    b.commit().then(loadViewers).then(() => { renderTab(); showToast('Access removed.'); })
-      .catch((e) => showToast('⚠️ ' + cloudErrorText(e)));
     return true;
   }
   if (btn.hasAttribute('data-cloud-connect')) { cloudConnect(); return true; }

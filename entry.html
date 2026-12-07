@@ -223,12 +223,11 @@ function signInScreen() {
 
 function needAccessScreen() {
   stopListening();
-  $('root').innerHTML = `<div class="box"><h2>Almost there</h2>
-    <p>You're signed in, but Steven still needs to give this login access. Send him this user ID — he pastes it into his app under <b>Setup → Cloud sync → Data-entry page</b>:</p>
-    <div class="uid" id="uidtxt">${esc(user.uid)}</div>
-    <button id="cp" class="btn">Copy user ID</button> <button id="rt" class="btn pri">Try again</button></div>`;
-  $('cp').onclick = () => navigator.clipboard.writeText(user.uid).then(() => toast('Copied'));
+  $('root').innerHTML = `<div class="box"><h2>No access yet</h2>
+    <p>You're signed in as <b>${esc(user.email || '')}</b>, but this email isn't allowed to see the orders. Ask Steven to add it in Firebase (Firestore → Rules), then try again.</p>
+    <button id="rt" class="btn pri">Try again</button> <button id="so2" class="btn">Sign in with another email</button></div>`;
   $('rt').onclick = () => openData();
+  $('so2').onclick = () => fb.Au.signOut(auth);
 }
 
 function stopListening() { S.unsub.forEach((f) => { try { f(); } catch (e) { /* ignore */ } }); S.unsub = []; }
