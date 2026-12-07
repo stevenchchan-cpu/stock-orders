@@ -4108,7 +4108,10 @@ function renderSupplierForm(m) {
           <input type="tel" data-contact-phone="${i}" value="${escapeHtml(c.phone || '')}" placeholder="Number" style="flex:1;min-width:0;">
           <button data-contact-remove="${i}" title="Remove" class="shrink0">${icon('x', 16, 'var(--red-text)')}</button>
         </div>`).join('')}
-      <button data-contact-add class="btn btn-ghost btn-sm">+ Add contact</button>
+      <div class="row" style="gap:6px;">
+        <button data-contact-add class="btn btn-ghost btn-sm">+ Add contact</button>
+        ${('contacts' in navigator && 'ContactsManager' in window) ? '<button data-contact-from-phone class="btn btn-ghost btn-sm">📇 From phone contacts</button>' : ''}
+      </div>
     </div>
     <p class="hint">Tap ★ to make a contact the primary — it's listed first and highlighted when you send. When you send an order you'll be asked which of these to send to, or "Other" to pick in WhatsApp. 8-digit numbers are treated as Hong Kong; otherwise include the country code.</p>
     ${fieldHtml('Default pickup warehouse', `<select id="f_defaultWarehouseId">
@@ -4791,6 +4794,28 @@ function onModalClick(e) {
     renderModal();
     const p2 = document.getElementById('modalPage'); if (p2) p2.scrollTop = top;
     if (btn.hasAttribute('data-contact-add')) { const el = document.querySelector(`[data-contact-name="${d.contacts.length - 1}"]`); if (el) el.focus(); }
+    return;
+  }
+  // Pick from the phone's contacts (only shown where the browser allows it).
+  if (btn && btn.hasAttribute('data-contact-from-phone') && state.modal && state.modal.type === 'supplier') {
+    const d = state.modal.draft;
+    navigator.contacts.select(['name', 'tel'], { multiple: true }).then((picked) => {
+      if (!picked || !picked.length || !state.modal || state.modal.draft !== d) return;
+      d.contacts = d.contacts || [];
+      let added = 0;
+      picked.forEach((c) => {
+        const name = (c.name && c.name[0]) || '';
+        const tels = (c.tel || []).filter(Boolean);
+        (tels.length ? tels : ['']).forEach((t, k) => {
+          if (!t) return;
+          if (d.contacts.some((x) => waNumber(x.phone) === waNumber(t))) return; // already there
+          d.contacts.push({ name: tels.length > 1 ? `${name} ${k + 1}` : name, phone: t, ...(d.contacts.length ? {} : { primary: true }) });
+          added++;
+        });
+      });
+      renderModal();
+      showToast(added ? `Added ${added} contact${added === 1 ? '' : 's'} — tap Save.` : 'No new numbers to add.');
+    }).catch((e) => { if (e && e.name !== 'AbortError') showToast("Couldn't open your contacts here."); });
     return;
   }
   if (btn && btn.hasAttribute('data-save-supplier')) {
