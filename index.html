@@ -3962,6 +3962,7 @@ function renderSuppliersTab() {
           </div>
           <p class="text-xs faint mb2">Import reads a file straight from your phone — nothing is sent anywhere. Export saves a backup file you can keep privately (e.g. in Files or Notes).</p>
         </div>` : ''}
+      <p class="text-xs faint" style="margin-top:20px;text-align:center;">App version ${APP_VERSION}</p>
     </div>`;
 }
 
@@ -6117,6 +6118,34 @@ function handleQuoteModalClick(btn) {
 /* ============================================================
    BOOTSTRAP
    ============================================================ */
+// Must match CACHE_NAME in sw.js (bumped together on every change).
+const APP_VERSION = 'v76';
+
+/* Offline helper (service worker) + automatic updates. It was dropped by
+   accident in July; without it the phone reloads from GitHub, which can serve
+   a copy up to ~10 minutes old. Now: a new version downloads in the background
+   and the app refreshes itself once it's ready (after any open form closes). */
+function setupServiceWorker() {
+  if (!('serviceWorker' in navigator) || !/^https?:/.test(location.protocol)) return;
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  const reloadWhenFree = () => {
+    if (reloading) return;
+    if (state.modal || state.popup) { setTimeout(reloadWhenFree, 2000); return; }
+    reloading = true;
+    flushAllWrites();
+    showToast('Updating to the latest version…');
+    setTimeout(() => location.reload(), 900);
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) reloadWhenFree(); });
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    const check = () => reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+    setInterval(check, 30 * 60 * 1000);
+  }).catch((e) => console.error('sw register failed', e));
+}
+setupServiceWorker();
+
 async function bootApp() {
   if (CLOUD_MODE) {
     const eb = document.querySelector('.header .eyebrow');

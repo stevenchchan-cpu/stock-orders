@@ -1,6 +1,6 @@
 // Bumping CACHE_NAME (e.g. to v3, v4...) forces phones to fetch a fresh copy
 // next time they have internet, otherwise they keep using the saved copy.
-const CACHE_NAME = 'stock-orders-v75'
+const CACHE_NAME = 'stock-orders-v76'
 const FILES_TO_CACHE = ['./', './index.html', './manifest.json', './icon-192b.png', './icon-512.png'];
 
 // Firebase's code (only used when Cloud sync is on) is kept in its own cache so
@@ -12,7 +12,8 @@ const FB_FILES = ['firebase-app.js', 'firebase-auth.js', 'firebase-firestore.js'
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(FILES_TO_CACHE))
+    // cache: 'reload' skips the browser's own copy, so a new version really is new.
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(FILES_TO_CACHE.map((u) => new Request(u, { cache: 'reload' }))))
   );
   // Best effort, never blocks the install (e.g. if offline).
   caches.open(FB_CACHE).then((c) => c.addAll(FB_FILES)).catch(() => {});
