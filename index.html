@@ -1390,7 +1390,8 @@ function entryChangedSince(o, e) {
   const now = entrySnapOf(o);
   const ka = Object.keys(old), kb = Object.keys(now);
   if (ka.length !== kb.length) return true;
-  return kb.some((k) => !old[k] || old[k].o !== now[k].o || old[k].p !== now[k].p || old[k].n !== now[k].n || old[k].k !== now[k].k);
+  // pickup warehouse changes are information only
+  return kb.some((k) => !old[k] || old[k].o !== now[k].o || old[k].p !== now[k].p || old[k].n !== now[k].n);
 }
 function entryBadge(o) {
   if (!CLOUD_MODE || !cloud.entries) return '';

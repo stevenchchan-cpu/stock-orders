@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Orders to enter</title>
+<link rel="icon" id="favicon" href="data:,">
 <style>
 :root{--amber-strong:#C2710A;--forest:#18443D;--forest-light:#9CC4BC;--cream:#FAF8F2;--card:#FFF;--border:#E4DDD0;--ink:#20241F;--muted:#6B6457;--faint:#A39C8C;--tint:#F4F0E8;--amber-bg:#F6E3D3;--amber-border:#E8B98A;--amber-text:#7A3E0E;--red-text:#B3402A;--green:#DCEAE6;}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -157,7 +158,8 @@ function diffSince(o, e) {
   Object.keys(now).forEach((k) => {
     const a = old[k], b = now[k];
     if (!a) changed[k] = { added: true };
-    else if (a.o !== b.o || a.p !== b.p || a.n !== b.n || a.k !== b.k) changed[k] = { was: a };
+    // A different pickup warehouse is for information only — not a change to re-enter.
+    else if (a.o !== b.o || a.p !== b.p || a.n !== b.n) changed[k] = { was: a };
   });
   Object.keys(old).forEach((k) => { if (!now[k]) removed.push({ k, ...old[k] }); });
   return { changed, removed, any: Object.keys(changed).length > 0 || removed.length > 0 };
@@ -202,7 +204,7 @@ async function start() {
 }
 
 function signInScreen() {
-  stopListening();
+  stopListening(); updateTab(0);
   $('who').innerHTML = '';
   $('root').innerHTML = `<div class="box"><h2>Sign in</h2>
     <p>Use the email and password Steven set up for you.</p>
@@ -373,6 +375,7 @@ function render() {
   const match = (o) => !q || [o.supplierName, ...(o.items || []).map((l) => {
     const it = S.items.get(String(l.itemId)); return `${l.name} ${l.stockName || ''} ${it && it.itemCode ? it.itemCode : ''}`;
   })].join(' ').toLowerCase().includes(q);
+  updateTab(count.todo + count.changed + cancelled.length);
   const f = S.filter;
   const shown = withSt.filter((x) => (f === 'all' || x.st === f) && match(x.o));
   let body = '';
@@ -417,6 +420,21 @@ function render() {
   s.oninput = () => { S.search = s.value; const pos = s.selectionStart; render(); const s2 = $('search'); s2.focus(); s2.setSelectionRange(pos, pos); };
 }
 
+// Browser tab shows "(3) Orders to enter" and a red dot, like WhatsApp Web.
+function updateTab(n) {
+  document.title = n > 0 ? `(${n}) Orders to enter` : 'Orders to enter';
+  if (updateTab.last === n) return;
+  updateTab.last = n;
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  g.fillStyle = '#18443D'; g.beginPath(); g.roundRect ? g.roundRect(4, 4, 56, 56, 14) : g.rect(4, 4, 56, 56); g.fill();
+  g.fillStyle = '#fff'; g.font = 'bold 34px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('訂', 32, 34);
+  if (n > 0) {
+    g.fillStyle = '#E0402A'; g.beginPath(); g.arc(46, 18, 16, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#fff'; g.font = 'bold 20px sans-serif'; g.fillText(n > 99 ? '99' : String(n), 46, 19);
+  }
+  const el = document.getElementById('favicon'); if (el) el.href = c.toDataURL('image/png');
+}
 function copyText(o) {
   const keys = lineKeys(o.items), e = S.entries.get(String(o.id));
   const rows = (o.items || []).map((l, i) => {
