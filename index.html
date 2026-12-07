@@ -2634,7 +2634,8 @@ function rentExposuresForItem(item, shipments, sim) {
       if (qtyAtDeadline <= 0) return null;      // burns down in time — no exposure
       // "Paying rent now" only if it's actually here AND the date has passed.
       const past = rawDay <= 0 && b.arriveDay <= 0;
-      return { shipment: b.shipment, day, qtyAtDeadline, past };
+      // Whole units for display: a calculated burn rate has decimals.
+      return { shipment: b.shipment, day, qtyAtDeadline: Math.max(1, Math.round(qtyAtDeadline)), past };
     })
     .filter(Boolean);
 }
@@ -2681,12 +2682,17 @@ function coverageSegments(sim) {
     if (!row || row.balance <= 0) return 'gap';
     // Rent accrues on a batch that has landed, is past its rent-free date,
     // and still has stock sitting in it.
-    const renting = sim.batches.some((b) => {
+    const rentingBatches = sim.batches.filter((b) => {
       if (!b.shipment || !b.shipment.rentFreeDeadline) return false;
       const dl = daysFromToday(b.shipment.rentFreeDeadline);
       return b.arriveDay <= day && dl != null && dl <= day && (b.perDay[day] || 0) > 0;
     });
-    return renting ? 'rent' : 'covered';
+    // Late shipments (past ETA, not landed) get their own colours: purple when
+    // the day is only covered thanks to late stock, plum when the rent is on a
+    // late batch.
+    if (rentingBatches.length) return rentingBatches.every((b) => isLateShipment(b.shipment)) ? 'lateRent' : 'rent';
+    const lateStock = sim.batches.reduce((sum, b) => sum + (b.shipment && isLateShipment(b.shipment) && b.arriveDay <= day ? (b.perDay[day] || 0) : 0), 0);
+    return lateStock > 0 && row.balance - lateStock <= 0 ? 'late' : 'covered';
   };
   const segs = [];
   let start = 0;
@@ -2699,7 +2705,13 @@ function coverageSegments(sim) {
   return segs;
 }
 
-const COVERAGE_COLORS = { covered: 'var(--forest)', rent: 'var(--amber-strong)', gap: '#C0503A' };
+const COVERAGE_COLORS = { covered: 'var(--forest)', rent: 'var(--amber-strong)', gap: '#C0503A', late: '#8A63C4', lateRent: '#B84C8C' };
+// Legend entries for the late colours, shown only when a late shipment is in play.
+function lateLegendHtml(size) {
+  const sw = (c) => `<span style="width:${size}px;height:${size}px;border-radius:2px;background:${c};display:inline-block;"></span>`;
+  return `<span class="text-xs row" style="gap:4px;align-items:center;">${sw(COVERAGE_COLORS.late)} Covered by late shipment</span>
+    <span class="text-xs row" style="gap:4px;align-items:center;">${sw(COVERAGE_COLORS.lateRent)} Rent on late shipment</span>`;
+}
 
 // Horizontal coverage bar — no Y axis, just "am I covered on this date".
 // All bars share the same 12-month scale, so gaps line up vertically across
@@ -2713,7 +2725,7 @@ function renderCoverageBar(sim, opts = {}) {
   const x = (d) => (d / lastDay) * w;
 
   const rects = coverageSegments(sim).map((s) =>
-    `<rect x="${x(s.from).toFixed(1)}" y="0" width="${Math.max(0.7, x(s.to + 1) - x(s.from)).toFixed(1)}" height="${height}" fill="${COVERAGE_COLORS[s.state]}" opacity="${s.state === 'covered' ? 0.85 : 1}"/>`
+    `<rect x="${x(s.from).toFixed(1)}" y="0" width="${Math.max(0.7, x(s.to + 1) - x(s.from)).toFixed(1)}" height="${height}" fill="${COVERAGE_COLORS[s.state]}" opacity="${s.state === 'covered' || s.state === 'late' ? 0.85 : 1}"/>`
   ).join('');
 
   // Month boundaries as faint ticks; labelled when asked.
@@ -2740,7 +2752,7 @@ function renderCoverageBar(sim, opts = {}) {
 function riskMonths(sim) {
   const out = { gap: new Set(), rent: new Set() };
   coverageSegments(sim).forEach((seg) => {
-    if (seg.state === 'covered') return;
+    if (seg.state === 'covered' || seg.state === 'late') return;
     const key = seg.state === 'gap' ? 'gap' : 'rent';
     for (let d = seg.from; d <= seg.to; d++) {
       const dt = new Date();
@@ -2859,6 +2871,7 @@ function renderRunwayTab() {
         <span class="text-xs row" style="gap:4px;align-items:center;"><span style="width:10px;height:10px;border-radius:2px;background:var(--forest);opacity:.85;display:inline-block;"></span> Covered</span>
         <span class="text-xs row" style="gap:4px;align-items:center;"><span style="width:10px;height:10px;border-radius:2px;background:var(--amber-strong);display:inline-block;"></span> Rent accruing</span>
         <span class="text-xs row" style="gap:4px;align-items:center;"><span style="width:10px;height:10px;border-radius:2px;background:#C0503A;display:inline-block;"></span> No stock</span>
+        ${state.shipments.some((x) => isLateShipment(x) && shipmentRemaining(x) > 0) ? lateLegendHtml(10) : ''}
       </div>
       ${rowsData.length === 0
         ? `<p class="text-sm muted" style="padding:20px 0;text-align:center;">No Key SKUs with that risk in that month.</p>`
@@ -3060,6 +3073,7 @@ function renderRunwayDetailModal(m) {
       <span class="text-xs row" style="gap:4px;align-items:center;"><span style="width:9px;height:9px;border-radius:2px;background:var(--forest);opacity:.85;display:inline-block;"></span> Covered</span>
       <span class="text-xs row" style="gap:4px;align-items:center;"><span style="width:9px;height:9px;border-radius:2px;background:var(--amber-strong);display:inline-block;"></span> Rent accruing</span>
       <span class="text-xs row" style="gap:4px;align-items:center;"><span style="width:9px;height:9px;border-radius:2px;background:#C0503A;display:inline-block;"></span> No stock</span>
+      ${state.shipments.some((x) => x.itemId === item.id && isLateShipment(x) && shipmentRemaining(x) > 0) ? lateLegendHtml(9) : ''}
     </div>
 
     <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:18px;">${alerts}</div>
