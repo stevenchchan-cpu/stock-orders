@@ -109,7 +109,7 @@ const FB_BASE = 'https://www.gstatic.com/firebasejs/12.11.0/';
 const LINK_KEY = 'stockOrderEntry_link';
 const START_KEY = 'stockOrderEntry_start'; // orders sent before this day don't count as "to enter"
 function startDay() { try { return localStorage.getItem(START_KEY) || ''; } catch (e) { return ''; } }
-const WINDOW_DAYS = 30; // orders sent in the last 30 days
+const WINDOW_DAYS = 7; // orders sent in the last 7 days
 let fb = null, auth = null, db = null, user = null, owner = null;
 const S = { orders: new Map(), entries: new Map(), items: new Map(), suppliers: new Map(), warehouses: new Map(), shipments: new Map(),
   filter: 'todo', search: '', unsub: [] };
@@ -258,17 +258,6 @@ async function writeEntry(orderId, fields) {
   try { await b.commit(); } catch (e) { toast('Not saved: ' + (e.code || e.message)); throw e; }
 }
 function markEntered(o) { return writeEntry(o.id, { d: orderDay(o), enteredAt: new Date().toISOString(), enteredBy: user.email || user.uid, snapJ: JSON.stringify(snapOf(o)) }); }
-// Bulk: marks many orders entered at once (e.g. orders already keyed in before this page existed).
-async function markManyEntered(list, btn) {
-  const F = fb.F, at = new Date().toISOString();
-  for (let i = 0; i < list.length; i += 400) {
-    const b = F.writeBatch(db);
-    list.slice(i, i + 400).forEach((o) => b.set(F.doc(db, 'users', owner, 'entry', String(o.id)),
-      { d: orderDay(o), enteredAt: at, enteredBy: (user.email || user.uid) + ' (bulk)', snapJ: JSON.stringify(snapOf(o)) }, { merge: true }));
-    if (btn) btn.textContent = `Saving… ${Math.min(i + 400, list.length)} / ${list.length}`;
-    await b.commit();
-  }
-}
 function undoEntered(orderId) { const e = S.entries.get(orderId) || {}; return writeEntry(orderId, { d: e.d || today(), enteredAt: null, snapJ: null }); }
 function ackCancelled(orderId) { const e = S.entries.get(orderId) || {}; return writeEntry(orderId, { d: e.d || today(), removedAt: new Date().toISOString() }); }
 function setReceived(o, key, val) {
@@ -372,10 +361,6 @@ function render() {
       body += card(o, st);
     });
   }
-  const pendingAll = withSt.filter((x) => x.st === 'todo' || x.st === 'old');
-  if (f === 'todo' && pendingAll.length > 1) {
-    body = `<div class="row" style="display:flex;justify-content:flex-end;margin-bottom:10px;"><button class="btn" data-markall="1">Mark all ${pendingAll.length} as entered</button></div>` + body;
-  }
   const olderTodo = withSt.filter((x) => x.st === 'todo' && sentDay(x.o) < today()).length;
   if (!startDay() && olderTodo > 0 && f === 'todo') {
     body = `<div class="banner"><div style="flex:1;min-width:200px;"><b>${olderTodo} order${olderTodo === 1 ? '' : 's'} from before today</b> were sent before this page was set up, so they're probably already in the system.</div>
@@ -425,13 +410,6 @@ document.addEventListener('click', (ev) => {
   const b = ev.target.closest('button');
   if (!b) return;
   if (b.dataset.filter) { S.filter = b.dataset.filter; render(); return; }
-  if (b.dataset.markall) {
-    const list = [...S.orders.values()].filter((x) => { const st = statusOf(x, S.entries.get(String(x.id))); return st === 'todo' || st === 'old'; });
-    if (!list.length || !confirm(`Mark all ${list.length} orders as entered?\n\nOnly do this if they're already in the company system.`)) return;
-    b.disabled = true;
-    markManyEntered(list, b).then(() => toast(`${list.length} orders marked entered`)).catch((e) => { b.disabled = false; toast('Stopped: ' + (e.code || e.message)); });
-    return;
-  }
   if (b.dataset.start != null) {
     try { if (b.dataset.start) localStorage.setItem(START_KEY, b.dataset.start); else localStorage.removeItem(START_KEY); } catch (e) { /* ignore */ }
     render(); return;
