@@ -67,6 +67,23 @@ tr.gone td{text-decoration:line-through;color:var(--faint)}
 .box .err{color:var(--red-text);font-size:13px;min-height:18px}
 .uid{font-family:ui-monospace,Menlo,Consolas,monospace;background:var(--tint);padding:10px 12px;border-radius:10px;word-break:break-all;margin:8px 0 12px;color:var(--ink)}
 .empty{color:var(--muted);padding:40px 0;text-align:center}
+.tw{overflow-x:auto}
+.tw table{min-width:760px}
+.banner{background:var(--amber-bg);border:1px solid var(--amber-border);color:var(--amber-text);border-radius:12px;padding:12px 14px;margin-bottom:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.linkbtn{background:none;border:none;color:var(--forest);text-decoration:underline;font-size:12px;padding:0}
+@media (max-width: 900px){
+  .top{padding:14px 16px}
+  h1{font-size:19px}
+  .wrap{flex-direction:column;padding:14px 12px;gap:10px}
+  .side{width:auto;position:static}
+  .main,.card,.tw{width:100%;max-width:100%;min-width:0}
+  .chips{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .chip{margin-bottom:0}
+  .search{margin:10px 0 0}
+  .note{display:none}
+  .card{padding:12px}
+  .head{gap:8px}
+}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;font-size:13px}
 </style>
 </head>
@@ -90,6 +107,8 @@ tr.gone td{text-decoration:line-through;color:var(--faint)}
    ============================================================ */
 const FB_BASE = 'https://www.gstatic.com/firebasejs/12.11.0/';
 const LINK_KEY = 'stockOrderEntry_link';
+const START_KEY = 'stockOrderEntry_start'; // orders sent before this day don't count as "to enter"
+function startDay() { try { return localStorage.getItem(START_KEY) || ''; } catch (e) { return ''; } }
 const WINDOW_DAYS = 30; // orders sent in the last 30 days
 let fb = null, auth = null, db = null, user = null, owner = null;
 const S = { orders: new Map(), entries: new Map(), items: new Map(), suppliers: new Map(), warehouses: new Map(), shipments: new Map(),
@@ -135,8 +154,9 @@ function diffSince(o, e) {
   Object.keys(old).forEach((k) => { if (!now[k]) removed.push({ k, ...old[k] }); });
   return { changed, removed, any: Object.keys(changed).length > 0 || removed.length > 0 };
 }
+function sentDay(o) { return o.placedAt ? localDate(new Date(o.placedAt)) : orderDay(o); }
 function statusOf(o, e) {
-  if (!e || !e.enteredAt) return 'todo';
+  if (!e || !e.enteredAt) return startDay() && sentDay(o) < startDay() ? 'old' : 'todo';
   const d = diffSince(o, e);
   return d && d.any ? 'changed' : 'done';
 }
@@ -284,11 +304,13 @@ function card(o, st) {
   const diff = st === 'changed' ? diffSince(o, e) : null;
   const keys = lineKeys(o.items);
   const sup = S.suppliers.get(String(o.supplierId));
-  const badge = st === 'todo' ? '<span class="badge b-new">New</span>'
+  const badge = st === 'old' ? '<span class="badge b-done">Before start</span>'
+    : st === 'todo' ? '<span class="badge b-new">New</span>'
     : st === 'changed' ? '<span class="badge b-chg">Changed after entering</span>'
       : `<span class="badge b-done">Entered ✓ ${esc(dmy(localDate(new Date(e.enteredAt))).split(' ')[0])} ${esc(hm(e.enteredAt))}</span>`;
   const btns = st === 'done'
     ? `<button class="btn" data-undo="${esc(o.id)}">Undo</button>`
+    : st === 'old' ? `<button class="btn" data-copy="${esc(o.id)}">Copy</button><button class="btn" data-enter="${esc(o.id)}">Mark entered ✓</button>`
     : `<button class="btn" data-copy="${esc(o.id)}">Copy</button><button class="btn pri" data-enter="${esc(o.id)}">${st === 'changed' ? 'Mark updated ✓' : 'Mark entered ✓'}</button>`;
   let ordSum = 0, recSum = 0, anyRec = false;
   const notes = [];
@@ -301,7 +323,7 @@ function card(o, st) {
   const sentLine = `Pickup <b>${esc(orderDay(o) === today() ? 'Today ' + dmy(orderDay(o)).split(' ')[1] : dmy(orderDay(o)))}</b> · sent ${esc(hm(o.placedAt))}${sup && sup.isInternalAccount ? ' · own account' : ''}`;
   return `<div class="card ${st === 'changed' ? 'changed' : st === 'done' ? 'done' : ''}">
     <div class="head"><span class="sup">${esc(o.supplierName || (sup && sup.name) || '')}</span>${badge}<span class="meta">${sentLine}</span><span class="sp"></span>${btns}</div>
-    <table>${HEAD}${rows}<tr class="tot"><td></td><td>${(o.items || []).length} line${(o.items || []).length === 1 ? '' : 's'}</td><td></td><td class="num">${ordSum}</td><td class="num">${anyRec ? recSum : ''}</td><td colspan="4"></td></tr></table>
+    <div class="tw"><table>${HEAD}${rows}<tr class="tot"><td></td><td>${(o.items || []).length} line${(o.items || []).length === 1 ? '' : 's'}</td><td></td><td class="num">${ordSum}</td><td class="num">${anyRec ? recSum : ''}</td><td colspan="4"></td></tr></table></div>
     ${notes.length ? `<div class="foot warn">${notes.map(esc).join(' · ')}</div>` : ''}
     ${diff ? '<div class="foot">Highlighted lines changed since it was marked entered.</div>' : ''}
   </div>`;
@@ -312,7 +334,7 @@ function cancelledCard(id, e) {
   const rows = Object.values(old).map((r) => `<tr class="gone"><td></td><td>${esc(r.n)}</td><td></td><td class="num">${r.o}</td><td colspan="5"></td></tr>`).join('');
   return `<div class="card cancelled"><div class="head"><span class="sup">Order removed</span><span class="badge b-chg">Cancelled after entering</span>
     <span class="meta">Was entered ${esc(dmy(localDate(new Date(e.enteredAt))))} · remove it from the company system</span><span class="sp"></span>
-    <button class="btn pri" data-ack="${esc(id)}">Removed ✓</button></div><table>${HEAD}${rows}</table></div>`;
+    <button class="btn pri" data-ack="${esc(id)}">Removed ✓</button></div><div class="tw"><table>${HEAD}${rows}</table></div></div>`;
 }
 
 function render() {
@@ -322,7 +344,7 @@ function render() {
   const all = [...S.orders.values()].sort((a, b) => String(b.placedAt || '').localeCompare(String(a.placedAt || '')));
   const withSt = all.map((o) => ({ o, st: statusOf(o, S.entries.get(String(o.id))) }));
   const cancelled = [...S.entries.entries()].filter(([id, e]) => e.enteredAt && !e.removedAt && !S.orders.has(id));
-  const count = { todo: 0, changed: 0, done: 0 };
+  const count = { todo: 0, changed: 0, done: 0, old: 0 };
   withSt.forEach((x) => { count[x.st]++; });
   const match = (o) => !q || [o.supplierName, ...(o.items || []).map((l) => {
     const it = S.items.get(String(l.itemId)); return `${l.name} ${l.stockName || ''} ${it && it.itemCode ? it.itemCode : ''}`;
@@ -339,6 +361,11 @@ function render() {
       body += card(o, st);
     });
   }
+  const olderTodo = withSt.filter((x) => x.st === 'todo' && sentDay(x.o) < today()).length;
+  if (!startDay() && olderTodo > 0 && f === 'todo') {
+    body = `<div class="banner"><div style="flex:1;min-width:200px;"><b>${olderTodo} order${olderTodo === 1 ? '' : 's'} from before today</b> were sent before this page was set up, so they're probably already in the system.</div>
+      <button class="btn pri" data-start="${today()}">Count only orders from today on</button></div>` + body;
+  }
   if (!body) body = `<div class="empty">${f === 'todo' ? 'All caught up — nothing waiting to be entered.' : 'Nothing here.'}</div>`;
   const chip = (id, label, n, warn) => `<button class="chip${f === id ? ' on' : ''}${warn ? ' warn' : ''}" data-filter="${id}"><span>${label}</span><span class="n">${n}</span></button>`;
   const active = document.activeElement;
@@ -346,14 +373,16 @@ function render() {
   $('root').innerHTML = `<div class="wrap">
     <div class="side">
       <h3>Show</h3>
+      <div class="chips">
       ${chip('todo', 'Not entered yet', count.todo, false)}
       ${chip('changed', 'Changed after entering', count.changed, count.changed > 0)}
       ${cancelled.length ? chip('cancelled', 'Cancelled after entering', cancelled.length, true) : ''}
       ${chip('done', 'Entered', count.done, false)}
       ${chip('all', 'All orders', all.length, false)}
+      </div>
       <input id="search" class="search" placeholder="Search item, code or supplier…" value="${esc(S.search)}">
       <p class="note">New orders appear here as soon as Steven sends them. Type the <b>Received</b> quantity only if it differs from the order — his app then corrects the order and its batch. Tick <b>Mark entered</b> once it's in the company system.</p>
-      <p class="note">Showing orders sent in the last ${WINDOW_DAYS} days.</p>
+      <p class="note">Showing orders sent in the last ${WINDOW_DAYS} days.${startDay() ? ` Counting orders sent from ${esc(dmy(startDay()))} on · <button class="linkbtn" data-start="">count all again</button>` : ''}</p>
     </div>
     <div class="main">${body}</div></div>`;
   if (keep) { // don't lose what's being typed when new data arrives
@@ -381,6 +410,10 @@ document.addEventListener('click', (ev) => {
   const b = ev.target.closest('button');
   if (!b) return;
   if (b.dataset.filter) { S.filter = b.dataset.filter; render(); return; }
+  if (b.dataset.start != null) {
+    try { if (b.dataset.start) localStorage.setItem(START_KEY, b.dataset.start); else localStorage.removeItem(START_KEY); } catch (e) { /* ignore */ }
+    render(); return;
+  }
   const o = (id) => S.orders.get(id);
   if (b.dataset.enter) { b.disabled = true; markEntered(o(b.dataset.enter)).then(() => toast('Marked entered')).catch(() => { b.disabled = false; }); return; }
   if (b.dataset.undo) { undoEntered(b.dataset.undo); return; }
