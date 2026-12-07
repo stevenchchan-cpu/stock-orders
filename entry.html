@@ -612,7 +612,7 @@ function sheetView() {
       const wh = r.wh ? S.warehouses.get(r.wh) : null;
       const late = r.rf && r.rf < td0;
       h += `<tr><td class="sup">${supCell}</td><td class="itm">${esc(r.name)}</td>
-        <td class="st ${r.kind === 'spot' ? 'spot' : 'n'}">${r.kind === 'spot' ? '現貨' : `${trimNum(r.left)}${esc(r.unit)}`}</td>
+        <td class="st ${r.kind === 'spot' ? 'spot' : 'n'}">${r.kind === 'spot' ? '現貨' : trimNum(r.left)}</td>
         <td class="wh">${wh ? esc(wh.name) : ''}</td>
         ${days.map((d, di) => `<td class="dq">${r.q[di] ? trimNum(r.q[di]) : ''}</td>`).join('')}
         <td class="n">${r.price != null ? trimNum(r.price) : ''}</td>
