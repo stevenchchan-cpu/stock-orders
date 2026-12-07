@@ -4103,13 +4103,14 @@ function renderSupplierForm(m) {
     <div class="field"><label>WhatsApp contacts</label>
       ${(d.contacts || []).map((c, i) => `
         <div class="row" style="gap:6px;margin-bottom:6px;">
+          <button data-contact-primary="${i}" title="${c.primary ? 'Primary contact' : 'Make primary'}" class="shrink0" style="font-size:20px;line-height:1;width:26px;color:${c.primary ? 'var(--amber-strong)' : 'var(--border)'};">★</button>
           <input type="text" data-contact-name="${i}" value="${escapeHtml(c.name || '')}" placeholder="Name" style="flex:1;min-width:0;">
           <input type="tel" data-contact-phone="${i}" value="${escapeHtml(c.phone || '')}" placeholder="Number" style="flex:1;min-width:0;">
           <button data-contact-remove="${i}" title="Remove" class="shrink0">${icon('x', 16, 'var(--red-text)')}</button>
         </div>`).join('')}
       <button data-contact-add class="btn btn-ghost btn-sm">+ Add contact</button>
     </div>
-    <p class="hint">When you send an order you'll be asked which of these to send to, or "Other" to pick in WhatsApp. 8-digit numbers are treated as Hong Kong; otherwise include the country code.</p>
+    <p class="hint">Tap ★ to make a contact the primary — it's listed first and highlighted when you send. When you send an order you'll be asked which of these to send to, or "Other" to pick in WhatsApp. 8-digit numbers are treated as Hong Kong; otherwise include the country code.</p>
     ${fieldHtml('Default pickup warehouse', `<select id="f_defaultWarehouseId">
         <option value="">Varies by order</option>
         ${state.warehouses.map((w) => `<option value="${w.id}" ${w.id === d.defaultWarehouseId ? 'selected' : ''}>${escapeHtml(w.name)}</option>`).join('')}
@@ -4205,7 +4206,8 @@ function renderPopup() {
 function renderSendToPopup(p) {
   const s = state.suppliers.find((x) => x.id === p.supplierId);
   if (!s) return '';
-  const contacts = supplierContacts(s);
+  // Primary first, highlighted; data-send-to keeps each contact's real position.
+  const contacts = supplierContacts(s).map((c, i) => ({ c, i })).sort((a, b) => (b.c.primary ? 1 : 0) - (a.c.primary ? 1 : 0));
   return `
     <div class="popup-backdrop" data-popup-backdrop>
       <div class="popup-sheet">
@@ -4215,9 +4217,9 @@ function renderSendToPopup(p) {
           <span style="width:56px;"></span>
         </div>
         <div style="display:flex;flex-direction:column;gap:8px;">
-          ${contacts.map((c, i) => `
-            <button data-send-to="${i}" class="card row-between" style="width:100%;text-align:left;padding:12px 14px;">
-              <span class="text-sm" style="font-weight:600;">${escapeHtml(c.name || 'Contact ' + (i + 1))}</span>
+          ${contacts.map(({ c, i }) => `
+            <button data-send-to="${i}" class="card row-between" style="width:100%;text-align:left;padding:12px 14px;${c.primary ? 'border:2px solid var(--forest);background:var(--green);' : ''}">
+              <span class="text-sm" style="font-weight:600;">${c.primary ? '<span style="color:var(--amber-strong);">★</span> ' : ''}${escapeHtml(c.name || 'Contact ' + (i + 1))}${c.primary ? ' <span class="tag" style="background:var(--forest);color:#fff;">Primary</span>' : ''}</span>
               <span class="text-xs muted font-mono">${escapeHtml(c.phone)}</span>
             </button>`).join('')}
           <button data-send-to="other" class="card" style="width:100%;text-align:left;padding:12px 14px;">
@@ -4495,7 +4497,7 @@ function openItemModal(mode, item, insertAfterId) {
 function openSupplierModal(mode, supplier) {
   const draft = supplier ? {
     name: supplier.name, whatsapp: supplier.whatsapp || '',
-    contacts: supplierContacts(supplier).map((c) => ({ name: c.name || '', phone: c.phone || '' })),
+    contacts: supplierContacts(supplier).map((c) => ({ name: c.name || '', phone: c.phone || '', ...(c.primary ? { primary: true } : {}) })),
     defaultWarehouseId: supplier.defaultWarehouseId || '', isInternalAccount: !!supplier.isInternalAccount,
     isInternalSupplier: !!supplier.isInternalSupplier,
   } : { name: '', whatsapp: '', contacts: [], defaultWarehouseId: '', isInternalAccount: false, isInternalSupplier: false };
@@ -4777,11 +4779,14 @@ function onModalClick(e) {
   if (btn && btn.dataset.deleteItem) { deleteItem(btn.dataset.deleteItem); return; }
   if (btn && btn.dataset.openPurchases) { openPopup({ type: 'purchases', itemId: btn.dataset.openPurchases }); return; }
 
-  if (btn && state.modal && state.modal.type === 'supplier' && (btn.hasAttribute('data-contact-add') || btn.dataset.contactRemove != null)) {
+  if (btn && state.modal && state.modal.type === 'supplier' && (btn.hasAttribute('data-contact-add') || btn.dataset.contactRemove != null || btn.dataset.contactPrimary != null)) {
     const d = state.modal.draft;
     d.contacts = d.contacts || [];
-    if (btn.hasAttribute('data-contact-add')) d.contacts.push({ name: '', phone: '' });
-    else d.contacts.splice(Number(btn.dataset.contactRemove), 1);
+    if (btn.hasAttribute('data-contact-add')) d.contacts.push({ name: '', phone: '', ...(d.contacts.length ? {} : { primary: true }) });
+    else if (btn.dataset.contactPrimary != null) {
+      const i = Number(btn.dataset.contactPrimary), was = !!(d.contacts[i] && d.contacts[i].primary);
+      d.contacts = d.contacts.map((c, j) => ({ ...c, primary: j === i ? !was : false })); // only one primary; tap again to clear
+    } else d.contacts.splice(Number(btn.dataset.contactRemove), 1);
     const page = document.getElementById('modalPage'); const top = page ? page.scrollTop : 0;
     renderModal();
     const p2 = document.getElementById('modalPage'); if (p2) p2.scrollTop = top;
@@ -4794,7 +4799,7 @@ function onModalClick(e) {
     saveSupplier({
       id: state.modal.data ? state.modal.data.id : undefined,
       name: d.name.trim(),
-      contacts: (d.contacts || []).map((c) => ({ name: String(c.name || '').trim(), phone: String(c.phone || '').trim() })).filter((c) => c.phone.replace(/\D/g, '')),
+      contacts: (d.contacts || []).map((c) => ({ name: String(c.name || '').trim(), phone: String(c.phone || '').trim(), ...(c.primary ? { primary: true } : {}) })).filter((c) => c.phone.replace(/\D/g, '')),
       whatsapp: '',
       defaultWarehouseId: d.defaultWarehouseId, isInternalAccount: d.isInternalAccount,
       isInternalSupplier: !!d.isInternalSupplier,
