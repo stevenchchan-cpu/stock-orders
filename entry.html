@@ -499,6 +499,10 @@ function shipWh(sh, it) {
   const sup = S.suppliers.get(String(sh.supplierId || (it && it.supplierId) || ''));
   return sup && sup.defaultWarehouseId ? String(sup.defaultWarehouseId) : '';
 }
+// Warehouses in the order Steven set in the app (pos); any without one go after, by name.
+function whOrder() {
+  return [...S.warehouses.values()].sort((a, b) => (Number.isFinite(a.pos) ? a.pos : 1e6) - (Number.isFinite(b.pos) ? b.pos : 1e6) || zhSort(a.name, b.name));
+}
 function sheetContacts(sup) {
   if (!sup) return [];
   if (Array.isArray(sup.contacts)) {
@@ -552,7 +556,7 @@ function sheetData(ws) {
     });
   });
   const whOff = new Set(SP.whOff || []);
-  const whName = (id) => { const w = S.warehouses.get(String(id)); return w ? w.name : ''; };
+  const whRank = (id) => { const w = S.warehouses.get(String(id)); return w ? whOrder().indexOf(w) : 1e9; };
   const list = [];
   groups.forEach((g) => {
     const sup = S.suppliers.get(g.id);
@@ -567,9 +571,10 @@ function sheetData(ws) {
       ...spot.sort((a, b) => b.n - a.n || zhSort(a.name, b.name)),
     ].filter((r) => !r.wh || !whOff.has(r.wh));
     if (!rows.length) return;
-    list.push({ sup, name: (sup && sup.name) || g.name || '—', internal: !!(sup && sup.isInternalAccount), defWhName: whName(defWh), rows, contacts: sheetContacts(sup) });
+    list.push({ sup, name: (sup && sup.name) || g.name || '—', rank: defWh ? whRank(defWh) : 1e9, rows, contacts: sheetContacts(sup) });
   });
-  list.sort((a, b) => (b.internal - a.internal) || zhSort(a.defWhName || '￿', b.defWhName || '￿') || zhSort(a.name, b.name));
+  // By default warehouse, in the order set with ▲ ▼ in the app; "varies" last; then A–Z.
+  list.sort((a, b) => (a.rank - b.rank) || zhSort(a.name, b.name));
   return { days, list };
 }
 
@@ -581,7 +586,7 @@ function sheetView() {
   const weekOpts = [-14, -7, 0, 7].map((n) => addDays(thisW, n)).map((w) =>
     `<option value="${w}"${w === ws ? ' selected' : ''}>${w === thisW ? 'This week' : w > thisW ? 'Next week' : w === addDays(thisW, -7) ? 'Last week' : '2 weeks ago'} · ${dm(w)} – ${dm(addDays(w, 6))}</option>`).join('');
   const whOff = new Set(SP.whOff || []);
-  const whs = [...S.warehouses.values()].sort((a, b) => zhSort(a.name, b.name));
+  const whs = whOrder();
   const whBoxes = whs.map((w) => `<label><input type="checkbox" data-wh="${esc(w.id)}"${whOff.has(String(w.id)) ? '' : ' checked'}> ${esc(w.name)}</label>`).join('');
   const bar = `<div class="sbar">
     <button class="btn" data-back="1">← Orders</button>

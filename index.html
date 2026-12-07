@@ -1050,11 +1050,22 @@ function moveItem(id, direction) {
 
 function saveWarehouse(data) {
   if (data.id) {
-    updateWarehouses(state.warehouses.map((w) => (w.id === data.id ? data : w)));
+    updateWarehouses(state.warehouses.map((w) => (w.id === data.id ? { ...w, ...data } : w))); // merge: keeps pos
   } else {
-    updateWarehouses([...state.warehouses, { ...data, id: uid() }]);
+    updateWarehouses([...state.warehouses, { ...data, id: uid(), pos: state.warehouses.length }]);
   }
   closeModal();
+}
+/* Warehouse order (↑ ↓ in the Suppliers tab). Saved as the list order and as
+   pos on each warehouse, so the data-entry page's weekly order sheet can
+   print suppliers in the same order (it can read warehouses but not the list order). */
+function moveWarehouse(id, dir) {
+  const i = state.warehouses.findIndex((w) => w.id === id), j = i + dir;
+  if (i < 0 || j < 0 || j >= state.warehouses.length) return;
+  const next = [...state.warehouses];
+  [next[i], next[j]] = [next[j], next[i]];
+  updateWarehouses(next.map((w, k) => (w.pos === k ? w : { ...w, pos: k })));
+  renderTab();
 }
 function deleteWarehouse(id) {
   updateWarehouses(state.warehouses.filter((w) => w.id !== id));
@@ -3949,7 +3960,7 @@ function renderSuppliersTab() {
       </button>`;
   }).join('');
 
-  const warehouseRows = state.warehouses.map((w) => {
+  const warehouseRows = state.warehouses.map((w, wi) => {
     const qty = ordersForDate.flatMap((o) => o.items).filter((l) => l.pickupWarehouseId === w.id).reduce((sum, l) => sum + l.qty, 0);
     const checked = state.selectedWarehousesForDriverMsg.includes(w.id);
     return `
@@ -3959,6 +3970,10 @@ function renderSuppliersTab() {
           <div class="text-sm truncate" style="font-weight:500;color:var(--ink);">${escapeHtml(w.name)}</div>
           <div class="text-xs truncate" style="color:${qty > 0 ? 'var(--amber-strong)' : 'var(--faint)'};">${qty} to pick up</div>
         </button>
+        <div style="display:flex;flex-direction:column;gap:2px;flex-shrink:0;">
+          <button data-move-warehouse="${w.id}" data-dir="-1" title="Move up" ${wi === 0 ? 'disabled' : ''} style="font-size:12px;line-height:1;padding:3px 6px;border:1px solid var(--border);border-radius:6px;background:#fff;color:var(--muted);${wi === 0 ? 'opacity:.3;' : ''}">▲</button>
+          <button data-move-warehouse="${w.id}" data-dir="1" title="Move down" ${wi === state.warehouses.length - 1 ? 'disabled' : ''} style="font-size:12px;line-height:1;padding:3px 6px;border:1px solid var(--border);border-radius:6px;background:#fff;color:var(--muted);${wi === state.warehouses.length - 1 ? 'opacity:.3;' : ''}">▼</button>
+        </div>
       </div>`;
   }).join('');
 
@@ -3990,7 +4005,7 @@ function renderSuppliersTab() {
       ${state.showWarehouses ? `
         <div>
           <button data-open-warehouse-modal class="btn btn-primary mb2" style="display:flex;align-items:center;gap:6px;">${icon('plus', 16, '#fff')} Add warehouse</button>
-          <p class="text-xs faint mb2">These are the storage/pickup locations your suppliers use — where your driver actually collects stock from. Tick any to build a collection message for a driver.</p>
+          <p class="text-xs faint mb2">These are the storage/pickup locations your suppliers use — where your driver actually collects stock from. Tick any to build a collection message for a driver. Use ▲ ▼ to set the order suppliers print in on the weekly order sheet.</p>
           ${state.warehouses.length === 0
             ? renderEmptyState('No warehouses yet', 'Add the storage warehouses you collect stock from — you can then link suppliers to their usual pickup point.')
             : `
@@ -4746,6 +4761,7 @@ function onMainClick(e) {
   if (btn.hasAttribute('data-toggle-suppliers')) { state.showSuppliers = !state.showSuppliers; renderTab(); return; }
   if (btn.hasAttribute('data-toggle-backup')) { state.showBackup = !state.showBackup; renderTab(); return; }
   if (btn.hasAttribute('data-toggle-warehouses')) { state.showWarehouses = !state.showWarehouses; renderTab(); return; }
+  if (btn.hasAttribute('data-move-warehouse')) { moveWarehouse(btn.getAttribute('data-move-warehouse'), Number(btn.getAttribute('data-dir'))); return; }
   if (btn.hasAttribute('data-open-warehouse-modal')) { openWarehouseModal('new', null); return; }
   if (btn.dataset.editWarehouseModal) { openWarehouseModal('edit', state.warehouses.find((w) => w.id === btn.dataset.editWarehouseModal)); return; }
   if (btn.hasAttribute('data-open-driver-modal')) { openModal({ type: 'driver' }); return; }
@@ -6182,7 +6198,7 @@ function handleQuoteModalClick(btn) {
    BOOTSTRAP
    ============================================================ */
 // Must match CACHE_NAME in sw.js (bumped together on every change).
-const APP_VERSION = 'v77';
+const APP_VERSION = 'v78';
 
 /* Offline helper (service worker) + automatic updates. It was dropped by
    accident in July; without it the phone reloads from GitHub, which can serve
