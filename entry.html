@@ -94,6 +94,44 @@ tr.gone td{text-decoration:line-through;color:var(--faint)}
   .u{display:none}
 }
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;font-size:13px}
+/* ---------- weekly order sheet ---------- */
+.side .printbtn{width:100%;margin-top:12px;text-align:left}
+.sbar{background:var(--card);border-bottom:1px solid var(--border);padding:12px 20px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;position:sticky;top:0;z-index:2}
+.sbar label{display:inline-flex;align-items:center;gap:5px;font-size:13px;white-space:nowrap;cursor:pointer}
+.sbar select{font:inherit;padding:5px 8px;border:1px solid var(--border);border-radius:8px;background:#fff}
+.sbar .grp{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding-left:14px;border-left:1px solid var(--border)}
+.sbar .lbl{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.swrap{padding:18px 20px;overflow-x:auto}
+.paper{background:#fff;width:277mm;min-height:150mm;margin:0 auto;padding:8mm;box-shadow:0 2px 12px rgba(0,0,0,.12);color:#000}
+.shead{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;gap:12px}
+.shead h2{font-size:18px}
+.shead .sm{font-size:11px;color:#444}
+table.sheet{width:100%;border-collapse:collapse;font-size:12px;font-family:"Noto Sans TC","PingFang HK","Microsoft JhengHei",sans-serif}
+.sheet th{font-size:12px;letter-spacing:0;text-transform:none;color:#000;background:#EEE;border:1px solid #888;padding:3px 4px;text-align:center;font-weight:700}
+.sheet td{border:1px solid #AAA;padding:2px 5px;height:22px;white-space:nowrap}
+.sheet td.sup{width:96px;font-size:11.5px}
+.sheet td.sup b{font-size:13px}
+.sheet td.sup .cn{color:#555;font-size:10px;margin-left:3px}
+.sheet td.itm{white-space:normal}
+.sheet td.dq{width:54px;text-align:center;font-weight:700;font-size:13px}
+.sheet th.dq{width:54px;line-height:1.15}
+.sheet td.n{text-align:right;font-variant-numeric:tabular-nums}
+.sheet td.st{width:62px}
+.sheet td.wh{width:52px}
+.sheet td.rf{width:46px;text-align:center}
+.sheet td.rf.late{font-weight:700;text-decoration:underline}
+.sheet td.spot{color:#555}
+.sheet tbody tr:first-child td{border-top:2px solid #000}
+.sheet tbody{break-inside:avoid}
+.sheet .dim{color:#999}
+@media print{
+  @page{size:A4 landscape;margin:8mm}
+  body{background:#fff}
+  .top,.sbar,#toast{display:none!important}
+  .swrap{padding:0;overflow:visible}
+  .paper{width:auto;min-height:0;margin:0;padding:0 2px 0 1px;box-shadow:none}
+  .sheet th{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
 </style>
 </head>
 <body>
@@ -375,6 +413,7 @@ function render() {
     const it = S.items.get(String(l.itemId)); return `${l.name} ${l.stockName || ''} ${it && it.itemCode ? it.itemCode : ''}`;
   })].join(' ').toLowerCase().includes(q);
   updateTab(count.todo + count.changed + cancelled.length);
+  if (S.view === 'sheet') { $('root').innerHTML = sheetView(); return; }
   const f = S.filter;
   const shown = withSt.filter((x) => (f === 'all' || x.st === f) && match(x.o));
   let body = '';
@@ -406,6 +445,7 @@ function render() {
       ${chip('done', 'Entered', count.done, false)}
       ${chip('all', 'All orders', all.length, false)}
       </div>
+      <button class="btn printbtn" data-sheet="1">🖨 Weekly order sheet</button>
       <input id="search" class="search" placeholder="Search item, code, supplier" value="${esc(S.search)}">
       <p class="note">New orders appear here as soon as Steven sends them. Type the <b>Received</b> quantity only if it differs from the order — his app then corrects the order and its batch. Tick <b>Mark entered</b> once it's in the company system.</p>
       <p class="note">Showing orders sent in the last ${WINDOW_DAYS} days.${startDay() ? ` Counting orders sent from ${esc(dmy(startDay()))} on · <button class="linkbtn" data-start="">count all again</button>` : ''}</p>
@@ -418,6 +458,189 @@ function render() {
   const s = $('search');
   s.oninput = () => { S.search = s.value; const pos = s.selectionStart; render(); const s2 = $('search'); s2.focus(); s2.setSelectionRange(pos, pos); };
 }
+
+/* ---------- weekly order sheet (printed, for whoever covers the ordering) ----------
+   Rows per supplier: its landed batches (units left, rent-free end date), then
+   the spot items ordered from it in the last 90 days, most-ordered first.
+   Day columns run Thursday → Wednesday (Sunday optional) and are pre-filled
+   with orders already sent for that week; the rest is left blank to write in.
+   Suppliers: own accounts first, then by default warehouse, then by name. */
+const SHEET_KEY = 'stockOrderEntry_sheet';
+const HIST_DAYS = 90;
+const SP = (() => { try { return JSON.parse(localStorage.getItem(SHEET_KEY) || '{}') || {}; } catch (e) { return {}; } })();
+function saveSP() { try { localStorage.setItem(SHEET_KEY, JSON.stringify(SP)); } catch (e) { /* ignore */ } }
+S.view = 'orders'; S.week = ''; S.hist = null;
+const ZH_WD = ['日', '一', '二', '三', '四', '五', '六'];
+const zhSort = (a, b) => String(a).localeCompare(String(b), 'zh-Hant-HK');
+function addDays(s, n) { const [y, m, d] = s.split('-').map(Number); return localDate(new Date(y, m - 1, d + n)); }
+function wdOf(s) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).getDay(); }
+function weekStart(s) { return addDays(s, -((wdOf(s) - 4 + 7) % 7)); } // the Thursday on or before s
+function dm(s) { const [, m, d] = s.split('-').map(Number); return `${d}/${m}`; }
+function sheetDays(ws) { return [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(ws, i)).filter((d) => SP.sunday || wdOf(d) !== 0); }
+function trimNum(n) { return String(Math.round(Number(n) * 100) / 100); }
+
+async function loadHistory() {
+  S.hist = { status: 'loading', orders: new Map() };
+  render();
+  const F = fb.F;
+  try {
+    const snap = await F.getDocs(F.query(F.collection(db, 'users', owner, 'orders'), F.where('d', '>=', addDays(today(), -HIST_DAYS))));
+    const m = new Map();
+    snap.forEach((d) => { try { const v = JSON.parse(d.data().j); if (v && v.id != null) m.set(String(v.id), v); } catch (e) { /* skip */ } });
+    S.hist = { status: 'ok', orders: m };
+  } catch (e) {
+    S.hist = { status: 'err', orders: new Map(), msg: (e && e.code) || String(e) };
+  }
+  render();
+}
+
+function shipWh(sh, it) {
+  if (sh.warehouseId) return String(sh.warehouseId);
+  const sup = S.suppliers.get(String(sh.supplierId || (it && it.supplierId) || ''));
+  return sup && sup.defaultWarehouseId ? String(sup.defaultWarehouseId) : '';
+}
+function sheetContacts(sup) {
+  if (!sup) return [];
+  if (Array.isArray(sup.contacts)) {
+    const c = sup.contacts.filter((x) => x && (String(x.phone || '').trim() || String(x.name || '').trim()));
+    return [...c.filter((x) => x.primary), ...c.filter((x) => !x.primary)];
+  }
+  return sup.whatsapp ? [{ name: '', phone: sup.whatsapp }] : [];
+}
+
+function sheetData(ws) {
+  const days = sheetDays(ws);
+  const orders = new Map(S.hist ? S.hist.orders : []);
+  S.orders.forEach((o, id) => orders.set(id, o)); // live copy wins
+  const groups = new Map();
+  const grp = (sid, name) => {
+    if (!groups.has(sid)) groups.set(sid, { id: sid, name: '', batch: [], spot: new Map() });
+    const g = groups.get(sid);
+    if (name && !g.name) g.name = name;
+    return g;
+  };
+  const byShip = new Map();
+  S.shipments.forEach((sh) => {
+    if (!sh.received) return; // landed only
+    const it = S.items.get(String(sh.itemId));
+    if (!it) return;
+    const left = Math.round(((Number(sh.quantity) || 0) - (Number(sh.drawnDown) || 0)) * 1000) / 1000;
+    const row = { kind: 'batch', name: String(sh.sendAs || '').trim() || it.name, unit: it.unit || '', left,
+      wh: shipWh(sh, it), price: Number(sh.askingPrice) > 0 ? Number(sh.askingPrice) : null, rf: sh.rentFreeDeadline || '',
+      q: {}, keep: left > 0 && !sh.finishedAt };
+    byShip.set(String(sh.id), row);
+    grp(String(sh.supplierId || it.supplierId || '')).batch.push(row);
+  });
+  [...orders.values()].sort((a, b) => String(a.placedAt || '').localeCompare(String(b.placedAt || ''))).forEach((o) => {
+    const di = days.indexOf(orderDay(o));
+    const g = grp(String(o.supplierId || ''), o.supplierName);
+    (o.items || []).forEach((l) => {
+      let row = l.shipmentId ? byShip.get(String(l.shipmentId)) : null;
+      if (!row) {
+        const it = S.items.get(String(l.itemId));
+        if (!it) return;
+        row = g.spot.get(String(l.itemId));
+        if (!row) { row = { kind: 'spot', it, n: 0, q: {}, unit: l.unit || it.unit || '', name: '', wh: '', price: null }; g.spot.set(String(l.itemId), row); }
+        if (!l.shipmentId) { // a real spot purchase: remember the latest name, pickup and price
+          row.n++;
+          row.name = l.name || it.name;
+          if (l.pickupWarehouseId) row.wh = String(l.pickupWarehouseId);
+          if (Number(l.price) > 0) row.price = Number(l.price);
+        } else if (!row.name) row.name = l.name || it.name;
+      }
+      if (di >= 0) { row.q[di] = Math.round(((row.q[di] || 0) + (Number(l.qty) || 0)) * 1000) / 1000; row.keep = true; }
+    });
+  });
+  const whOff = new Set(SP.whOff || []);
+  const whName = (id) => { const w = S.warehouses.get(String(id)); return w ? w.name : ''; };
+  const list = [];
+  groups.forEach((g) => {
+    const sup = S.suppliers.get(g.id);
+    const defWh = sup && sup.defaultWarehouseId ? String(sup.defaultWarehouseId) : '';
+    const spot = [...g.spot.values()].filter((r) => r.keep || (r.n > 0 && !r.it.inactive));
+    spot.forEach((r) => {
+      if (!r.wh) r.wh = String(r.it.defaultWarehouseId || defWh || '');
+      if (r.price == null && r.it.lastCost && Number(r.it.lastCost.price) > 0) r.price = Number(r.it.lastCost.price);
+    });
+    const rows = [
+      ...g.batch.filter((r) => r.keep).sort((a, b) => (a.rf || '9999').localeCompare(b.rf || '9999') || zhSort(a.name, b.name)),
+      ...spot.sort((a, b) => b.n - a.n || zhSort(a.name, b.name)),
+    ].filter((r) => !r.wh || !whOff.has(r.wh));
+    if (!rows.length) return;
+    list.push({ sup, name: (sup && sup.name) || g.name || '—', internal: !!(sup && sup.isInternalAccount), defWhName: whName(defWh), rows, contacts: sheetContacts(sup) });
+  });
+  list.sort((a, b) => (b.internal - a.internal) || zhSort(a.defWhName || '￿', b.defWhName || '￿') || zhSort(a.name, b.name));
+  return { days, list };
+}
+
+function sheetView() {
+  if (!S.week) S.week = weekStart(today());
+  if (!S.hist) { setTimeout(loadHistory, 0); S.hist = { status: 'loading', orders: new Map() }; }
+  const ws = S.week, we = addDays(ws, 6);
+  const thisW = weekStart(today());
+  const weekOpts = [-14, -7, 0, 7].map((n) => addDays(thisW, n)).map((w) =>
+    `<option value="${w}"${w === ws ? ' selected' : ''}>${w === thisW ? 'This week' : w > thisW ? 'Next week' : w === addDays(thisW, -7) ? 'Last week' : '2 weeks ago'} · ${dm(w)} – ${dm(addDays(w, 6))}</option>`).join('');
+  const whOff = new Set(SP.whOff || []);
+  const whs = [...S.warehouses.values()].sort((a, b) => zhSort(a.name, b.name));
+  const whBoxes = whs.map((w) => `<label><input type="checkbox" data-wh="${esc(w.id)}"${whOff.has(String(w.id)) ? '' : ' checked'}> ${esc(w.name)}</label>`).join('');
+  const bar = `<div class="sbar">
+    <button class="btn" data-back="1">← Orders</button>
+    <select id="wk">${weekOpts}</select>
+    <label><input type="checkbox" id="sun"${SP.sunday ? ' checked' : ''}> Sunday</label>
+    <div class="grp"><span class="lbl">Warehouses</span>${whBoxes || '<span class="small">none</span>'}</div>
+    <span class="sp"></span>
+    <button class="btn pri" data-print="1"${S.hist.status === 'loading' ? ' disabled' : ''}>🖨 Print</button>
+  </div>`;
+  if (S.hist.status === 'loading') return bar + '<div class="empty">Loading 90 days of orders…</div>';
+  const { days, list } = sheetData(ws);
+  const err = S.hist.status === 'err' ? `<div class="banner" style="margin:12px 20px 0;">Couldn't load older orders (${esc(S.hist.msg)}), so spot items only cover the last ${WINDOW_DAYS} days.</div>` : '';
+  const head = `<tr><th>供應商</th><th>貨</th><th>存貨</th><th>倉</th>${days.map((d) => `<th class="dq">星期${ZH_WD[wdOf(d)]}<br><span style="font-weight:400;font-size:10.5px;">${dm(d)}</span></th>`).join('')}<th>價</th><th>免租期</th></tr>`;
+  const td0 = today();
+  const body = list.map((g) => {
+    const n = Math.max(g.rows.length, 1 + g.contacts.length);
+    let h = '<tbody>';
+    for (let i = 0; i < n; i++) {
+      const r = g.rows[i];
+      const c = i > 0 ? g.contacts[i - 1] : null;
+      const supCell = i === 0 ? `<b>${esc(g.name)}</b>` : c ? `${esc(c.phone || '')}${c.name ? `<span class="cn">${esc(c.name)}</span>` : ''}` : '';
+      if (!r) { h += `<tr><td class="sup">${supCell}</td><td></td><td></td><td></td>${days.map(() => '<td class="dq"></td>').join('')}<td></td><td></td></tr>`; continue; }
+      const wh = r.wh ? S.warehouses.get(r.wh) : null;
+      const late = r.rf && r.rf < td0;
+      h += `<tr><td class="sup">${supCell}</td><td class="itm">${esc(r.name)}</td>
+        <td class="st ${r.kind === 'spot' ? 'spot' : 'n'}">${r.kind === 'spot' ? '現貨' : `${trimNum(r.left)}${esc(r.unit)}`}</td>
+        <td class="wh">${wh ? esc(wh.name) : ''}</td>
+        ${days.map((d, di) => `<td class="dq">${r.q[di] ? trimNum(r.q[di]) : ''}</td>`).join('')}
+        <td class="n">${r.price != null ? trimNum(r.price) : ''}</td>
+        <td class="rf${late ? ' late' : ''}">${r.rf ? dm(r.rf) : ''}</td></tr>`;
+    }
+    return h + '</tbody>';
+  }).join('');
+  const whTxt = whOff.size ? whs.filter((w) => !whOff.has(String(w.id))).map((w) => w.name).join('、') : '全部倉';
+  const paper = `<div class="paper">
+    <div class="shead"><h2>訂貨表 · ${ws.slice(0, 4)} ${dm(ws)}（四）– ${dm(we)}（三）</h2>
+      <span class="sm">${esc(whTxt)} · 印於 ${dm(td0)} ${esc(hm(new Date().toISOString()))}</span></div>
+    ${list.length ? `<table class="sheet"><thead>${head}</thead>${body}</table>` : '<div class="empty">Nothing to print for these warehouses.</div>'}
+  </div>`;
+  return bar + err + `<div class="swrap">${paper}</div>`;
+}
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest('button');
+  if (!b) return;
+  if (b.dataset.sheet) { S.view = 'sheet'; S.hist = null; render(); window.scrollTo(0, 0); }
+  else if (b.dataset.back) { S.view = 'orders'; render(); }
+  else if (b.dataset.print) window.print();
+});
+document.addEventListener('change', (ev) => {
+  const t = ev.target;
+  if (S.view !== 'sheet') return;
+  if (t.id === 'wk') { S.week = t.value; render(); }
+  else if (t.id === 'sun') { SP.sunday = t.checked; saveSP(); render(); }
+  else if (t.dataset && t.dataset.wh) {
+    const off = new Set(SP.whOff || []);
+    if (t.checked) off.delete(t.dataset.wh); else off.add(t.dataset.wh);
+    SP.whOff = [...off]; saveSP(); render();
+  }
+});
 
 // Browser tab shows "(3) Orders to enter" and a red dot, like WhatsApp Web.
 function updateTab(n) {
