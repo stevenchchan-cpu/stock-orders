@@ -531,7 +531,7 @@ function sheetData(ws) {
     const left = Math.round(((Number(sh.quantity) || 0) - (Number(sh.drawnDown) || 0)) * 1000) / 1000;
     const row = { kind: 'batch', name: String(sh.sendAs || '').trim() || it.name, unit: it.unit || '', left,
       wh: shipWh(sh, it), price: Number(sh.askingPrice) > 0 ? Number(sh.askingPrice) : null, rf: sh.rentFreeDeadline || '',
-      q: {}, keep: left > 0 && !sh.finishedAt };
+      q: {}, keep: false, sid: String(sh.id) };
     byShip.set(String(sh.id), row);
     grp(String(sh.supplierId || it.supplierId || '')).batch.push(row);
   });
@@ -554,6 +554,19 @@ function sheetData(ws) {
       }
       if (di >= 0) { row.q[di] = Math.round(((row.q[di] || 0) + (Number(l.qty) || 0)) * 1000) / 1000; row.keep = true; }
     });
+  });
+  // 存貨 = units left at the START of the week: put back what orders on or after
+  // that Thursday took from each batch (their recorded drawdowns).
+  const back = {};
+  orders.forEach((o) => {
+    if (orderDay(o) < ws) return;
+    const dd = Array.isArray(o.drawdowns) ? o.drawdowns
+      : (o.items || []).filter((l) => l.shipmentId).map((l) => ({ shipmentId: l.shipmentId, qty: l.qty }));
+    dd.forEach((d) => { if (d && d.shipmentId != null) back[String(d.shipmentId)] = (back[String(d.shipmentId)] || 0) + (Number(d.qty) || 0); });
+  });
+  byShip.forEach((r) => {
+    r.left = Math.round((r.left + (back[r.sid] || 0)) * 1000) / 1000;
+    r.keep = r.left > 0 || Object.keys(r.q).length > 0;
   });
   const whOff = new Set(SP.whOff || []);
   const whRank = (id) => { const w = S.warehouses.get(String(id)); return w ? whOrder().indexOf(w) : 1e9; };
