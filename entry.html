@@ -26,39 +26,40 @@ h1{font-size:22px;font-weight:700;margin-top:2px}
 .search{width:100%;padding:9px 12px;border:1px solid var(--border);border-radius:10px;background:#fff;margin:18px 0 6px}
 .note{font-size:12px;color:var(--faint);margin-top:14px;line-height:1.5}
 .main{flex:1;min-width:0}
-.day{font-size:12px;font-weight:700;color:var(--muted);letter-spacing:.06em;text-transform:uppercase;margin:4px 0 10px}
-.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px 18px;margin-bottom:14px}
+.day{font-size:12px;font-weight:700;color:var(--muted);letter-spacing:.06em;text-transform:uppercase;margin:2px 0 8px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:10px 14px;margin-bottom:10px}
 .card.changed,.card.cancelled{border-color:var(--amber-border);box-shadow:0 0 0 2px var(--amber-bg)}
 .card.done{opacity:.6}
-.head{display:flex;align-items:center;gap:12px;margin-bottom:10px;flex-wrap:wrap}
-.sup{font-size:17px;font-weight:700}
+.head{display:flex;align-items:center;gap:10px;margin-bottom:4px;flex-wrap:wrap}
+.sup{font-size:15px;font-weight:700}
 .meta{color:var(--muted);font-size:13px}
 .badge{font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;white-space:nowrap}
 .b-new{background:var(--green);color:var(--forest)}
 .b-chg{background:var(--amber-bg);color:var(--amber-text)}
 .b-done{background:var(--tint);color:var(--muted)}
 .sp{flex:1}
-.btn{border:1px solid var(--border);background:var(--tint);color:var(--ink);border-radius:10px;padding:8px 14px;font-weight:600;font-size:13px}
+.btn{border:1px solid var(--border);background:var(--tint);color:var(--ink);border-radius:9px;padding:6px 12px;font-weight:600;font-size:13px}
 .btn.pri{background:var(--forest);color:#fff;border-color:var(--forest)}
 .btn:disabled{opacity:.5;cursor:default}
-table{width:100%;border-collapse:collapse}
-th{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--faint);text-align:left;font-weight:600;padding:6px 8px;border-bottom:1px solid var(--border);white-space:nowrap}
-td{padding:7px 8px;border-bottom:1px solid var(--tint);vertical-align:middle}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--faint);text-align:left;font-weight:600;padding:4px 6px;border-bottom:1px solid var(--border);white-space:nowrap}
+td{padding:4px 6px;border-bottom:1px solid var(--tint);vertical-align:middle}
+td.q,th.q{width:1%;white-space:nowrap}
 .num{text-align:right;font-variant-numeric:tabular-nums;font-family:ui-monospace,Menlo,Consolas,monospace}
 .code{font-family:ui-monospace,Menlo,Consolas,monospace;color:var(--muted)}
-.to{font-size:12px;font-weight:700;padding:2px 7px;border-radius:6px;white-space:nowrap}
+.to{font-size:12px;font-weight:700;padding:1px 6px;border-radius:5px;white-space:nowrap}
 .to-s{background:var(--green);color:var(--forest)}
 .to-w{background:var(--amber-bg);color:var(--amber-text)}
 .small{font-size:12px;color:var(--faint)}
 .was{text-decoration:line-through;color:var(--faint);margin-right:6px}
 tr.chg td{background:#FDF6EF}
 tr.gone td{text-decoration:line-through;color:var(--faint)}
-.tot td{border-bottom:none;font-weight:700;padding-top:10px}
-.foot{font-size:12px;color:var(--muted);margin-top:8px}
+.tot td{border-bottom:none;font-weight:700;padding-top:6px}
+.foot{font-size:12px;color:var(--muted);margin-top:4px}
 .foot.warn{color:var(--amber-text)}
-.batch{font-size:12px;padding:2px 7px;border-radius:6px;background:var(--tint);white-space:nowrap}
+.batch{font-size:12px;padding:1px 6px;border-radius:5px;background:var(--tint);white-space:nowrap;display:inline-block;max-width:170px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
 .batch.spot{color:var(--muted);font-style:italic;background:none;padding:0}
-.rcv{width:70px;padding:5px 8px;border:1px solid var(--border);border-radius:8px;text-align:right;font-family:ui-monospace,Menlo,Consolas,monospace;background:#fff}
+.rcv{width:46px;padding:2px 5px;border:1px solid var(--border);border-radius:8px;text-align:right;font-family:ui-monospace,Menlo,Consolas,monospace;background:#fff}
 .rcv.short{border-color:var(--amber-border);background:var(--amber-bg);color:var(--amber-text);font-weight:700}
 .box{max-width:440px;margin:60px auto;background:var(--card);border:1px solid var(--border);border-radius:14px;padding:24px}
 .box h2{font-size:18px;margin-bottom:12px}
@@ -68,7 +69,7 @@ tr.gone td{text-decoration:line-through;color:var(--faint)}
 .uid{font-family:ui-monospace,Menlo,Consolas,monospace;background:var(--tint);padding:10px 12px;border-radius:10px;word-break:break-all;margin:8px 0 12px;color:var(--ink)}
 .empty{color:var(--muted);padding:40px 0;text-align:center}
 .tw{overflow-x:auto}
-.tw table{min-width:760px}
+.tw table{min-width:560px}
 .banner{background:var(--amber-bg);border:1px solid var(--amber-border);color:var(--amber-text);border-radius:12px;padding:12px 14px;margin-bottom:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .linkbtn{background:none;border:none;color:var(--forest);text-decoration:underline;font-size:12px;padding:0}
 @media (max-width: 900px){
@@ -83,6 +84,13 @@ tr.gone td{text-decoration:line-through;color:var(--faint)}
   .note{display:none}
   .card{padding:12px}
   .head{gap:8px}
+}
+@media (max-width: 600px){
+  .tw table{min-width:0;font-size:12px}
+  th,td{padding:4px 3px}
+  .batch{max-width:76px}
+  .rcv{width:40px}
+  .u{display:none}
 }
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;font-size:13px}
 </style>
@@ -270,11 +278,12 @@ function batchText(l) {
     const sh = S.shipments.get(String(l.shipmentId));
     if (sh) {
       const wh = sh.warehouseId && S.warehouses.get(String(sh.warehouseId));
-      return `<span class="batch">${esc(sh.header || 'Shipment')}${wh ? ' · ' + esc(wh.name) : ''}</span>`;
+      const t = `${sh.header || 'Shipment'}${wh ? ' · ' + wh.name : ''}`;
+      return `<span class="batch" title="${esc(t)}">${esc(t)}</span>`;
     }
     return '<span class="batch">Shipment</span>';
   }
-  if (l.spot) return '<span class="batch spot">Spot (no batch)</span>';
+  if (l.spot) return '<span class="batch spot">Spot</span>';
   return '<span class="small">—</span>';
 }
 function lineRow(o, l, key, e, diff, cancelled) {
@@ -286,18 +295,17 @@ function lineRow(o, l, key, e, diff, cancelled) {
   const short = rec !== '' && Number(rec) !== ord;
   const ordCell = ch && ch.was && ch.was.o !== ord ? `<span class="was">${ch.was.o}</span>${ord}` : ord;
   return `<tr${ch ? ' class="chg"' : ''}>
-    <td class="code">${esc(it && it.itemCode ? it.itemCode : '')}</td>
+    <td class="code q">${esc(it && it.itemCode ? it.itemCode : '')}</td>
     <td>${esc(l.name)}${l.stockName ? ` <span class="small">(stock name: ${esc(l.stockName)})</span>` : ''}${ch && ch.added ? ' <span class="badge b-chg">added</span>' : ''}</td>
     <td>${batchText(l)}</td>
-    <td class="num">${ordCell}</td>
-    <td class="num">${cancelled ? '' : `<input class="rcv${short ? ' short' : ''}" data-rcv="${esc(o.id)}" data-key="${esc(key)}" value="${esc(rec)}" placeholder="${ord}" inputmode="decimal">`}</td>
-    <td>${esc(l.unit || '')}</td>
-    <td class="num">${Number(l.price) > 0 ? money(l.price) : '<span class="small">no price</span>'}</td>
-    <td>${l.toOwnWarehouse ? '<span class="to to-w">倉 Warehouse</span>' : '<span class="to to-s">舖 Shop</span>'}</td>
-    <td>${wh ? esc(wh.name) : '<span class="small">not set</span>'}</td>
+    <td class="num q">${ordCell}<span class="small u"> ${esc(l.unit || '')}</span></td>
+    <td class="num q">${cancelled ? '' : `<input class="rcv${short ? ' short' : ''}" data-rcv="${esc(o.id)}" data-key="${esc(key)}" value="${esc(rec)}" placeholder="${ord}" inputmode="decimal">`}</td>
+    <td class="num q">${Number(l.price) > 0 ? money(l.price) : '<span class="small">—</span>'}</td>
+    <td class="q">${l.toOwnWarehouse ? '<span class="to to-w" title="Company warehouse">倉</span>' : '<span class="to to-s" title="Shop">舖</span>'}</td>
+    <td class="q">${wh ? esc(wh.name) : '<span class="small">—</span>'}</td>
   </tr>`;
 }
-const HEAD = '<tr><th>Code</th><th>Item</th><th>Batch</th><th class="num">Ordered</th><th class="num">Received</th><th>Unit</th><th class="num">Price</th><th>Goes to</th><th>Pick up from</th></tr>';
+const HEAD = '<tr><th class="q">Code</th><th>Item</th><th>Batch</th><th class="num q">Qty</th><th class="num q">Rcvd</th><th class="num q">Price</th><th class="q">To</th><th class="q">Pickup</th></tr>';
 
 function card(o, st) {
   const e = S.entries.get(String(o.id));
@@ -319,11 +327,11 @@ function card(o, st) {
     const r = e && e.received && e.received[keys[i]];
     if (r != null) { anyRec = true; recSum += Number(r); if (Number(r) !== ord) notes.push(`${Number(r) < ord ? (ord - Number(r)) + ' short' : (Number(r) - ord) + ' extra'} on ${l.name} (received ${r} of ${ord})`); } else recSum += ord;
     return lineRow(o, l, keys[i], e, diff, false);
-  }).join('') + (diff ? diff.removed.map((r) => `<tr class="gone"><td></td><td>${esc(r.n)} <span class="badge b-chg">removed</span></td><td></td><td class="num">${r.o}</td><td colspan="5"></td></tr>`).join('') : '');
+  }).join('') + (diff ? diff.removed.map((r) => `<tr class="gone"><td></td><td>${esc(r.n)} <span class="badge b-chg">removed</span></td><td></td><td class="num">${r.o}</td><td colspan="4"></td></tr>`).join('') : '');
   const sentLine = `Pickup <b>${esc(orderDay(o) === today() ? 'Today ' + dmy(orderDay(o)).split(' ')[1] : dmy(orderDay(o)))}</b> · sent ${esc(hm(o.placedAt))}${sup && sup.isInternalAccount ? ' · own account' : ''}`;
   return `<div class="card ${st === 'changed' ? 'changed' : st === 'done' ? 'done' : ''}">
     <div class="head"><span class="sup">${esc(o.supplierName || (sup && sup.name) || '')}</span>${badge}<span class="meta">${sentLine}</span><span class="sp"></span>${btns}</div>
-    <div class="tw"><table>${HEAD}${rows}<tr class="tot"><td></td><td>${(o.items || []).length} line${(o.items || []).length === 1 ? '' : 's'}</td><td></td><td class="num">${ordSum}</td><td class="num">${anyRec ? recSum : ''}</td><td colspan="4"></td></tr></table></div>
+    <div class="tw"><table>${HEAD}${rows}<tr class="tot"><td></td><td>${(o.items || []).length} line${(o.items || []).length === 1 ? '' : 's'}</td><td></td><td class="num">${ordSum}</td><td class="num">${anyRec ? recSum : ''}</td><td colspan="3"></td></tr></table></div>
     ${notes.length ? `<div class="foot warn">${notes.map(esc).join(' · ')}</div>` : ''}
     ${diff ? '<div class="foot">Highlighted lines changed since it was marked entered.</div>' : ''}
   </div>`;
@@ -331,7 +339,7 @@ function card(o, st) {
 
 function cancelledCard(id, e) {
   let old = {}; try { old = JSON.parse(e.snapJ || '{}'); } catch (x) { /* ignore */ }
-  const rows = Object.values(old).map((r) => `<tr class="gone"><td></td><td>${esc(r.n)}</td><td></td><td class="num">${r.o}</td><td colspan="5"></td></tr>`).join('');
+  const rows = Object.values(old).map((r) => `<tr class="gone"><td></td><td>${esc(r.n)}</td><td></td><td class="num">${r.o}</td><td colspan="4"></td></tr>`).join('');
   return `<div class="card cancelled"><div class="head"><span class="sup">Order removed</span><span class="badge b-chg">Cancelled after entering</span>
     <span class="meta">Was entered ${esc(dmy(localDate(new Date(e.enteredAt))))} · remove it from the company system</span><span class="sp"></span>
     <button class="btn pri" data-ack="${esc(id)}">Removed ✓</button></div><div class="tw"><table>${HEAD}${rows}</table></div></div>`;
