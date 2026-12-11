@@ -446,11 +446,10 @@ function render() {
     const whOf = (o) => { const sup = S.suppliers.get(String(o.supplierId)); return sup && sup.defaultWarehouseId ? String(sup.defaultWarehouseId) : ''; };
     const rk = (id) => (rank.has(id) ? rank.get(id) : 1e9);
     // Earliest pickup date first, then by warehouse, then earliest sent.
-    let lastDay = null, lastWh = null;
+    let lastDay = null;
     shown.slice().sort((a, b) => orderDay(a.o).localeCompare(orderDay(b.o)) || rk(whOf(a.o)) - rk(whOf(b.o)) || String(a.o.placedAt || '').localeCompare(String(b.o.placedAt || ''))).forEach(({ o, st }) => {
-      const day = orderDay(o), id = whOf(o);
-      if (day !== lastDay) { body += `<div class="dayhead"${lastDay !== null ? ' style="margin-top:22px;"' : ''}>Pickup ${day === today() ? 'Today · ' : ''}${esc(dmy(day))}</div>`; lastDay = day; lastWh = null; }
-      if (id !== lastWh) { const w = S.warehouses.get(id); body += `<div class="day"${lastWh !== null ? ' style="margin-top:12px;"' : ''}>${esc(w ? w.name : 'No default warehouse')}</div>`; lastWh = id; }
+      const day = orderDay(o);
+      if (day !== lastDay) { body += `<div class="dayhead"${lastDay !== null ? ' style="margin-top:22px;"' : ''}>Pickup ${day === today() ? 'Today · ' : ''}${esc(dmy(day))}</div>`; lastDay = day; }
       body += card(o, st);
     });
   } else if (f !== 'cancelled') {
