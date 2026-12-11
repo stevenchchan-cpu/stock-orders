@@ -4235,6 +4235,7 @@ function renderWarehouseForm(m) {
   const canSave = d.name.trim();
 
   const body = `
+    ${warehouse ? renderWarehousePickupDetails(warehouse) : ''}
     ${fieldHtml('Warehouse name', `<input type="text" id="f_name" value="${escapeHtml(d.name)}" placeholder="e.g. KT Cold Store, abbreviations are fine">`)}
     <div class="row gap2 mt2">
       <button data-close-modal class="btn" style="background:var(--tint);color:var(--muted);width:auto;padding:10px 16px;">Cancel</button>
@@ -4243,14 +4244,52 @@ function renderWarehouseForm(m) {
     </div>
     ${warehouse && suppliersUsingIt > 0 ? `<p class="text-xs faint mt2">${suppliersUsingIt} supplier${suppliersUsingIt === 1 ? '' : 's'} default here — deleting will switch them to "varies by order."</p>` : ''}`;
 
-  return modalShell(warehouse ? 'Edit warehouse' : 'Add warehouse', body);
+  return modalShell(warehouse ? warehouse.name || 'Edit warehouse' : 'Add warehouse', body);
+}
+
+/* Top of a warehouse's page: what's to be collected there on the selected
+   order date. Shop lines first, lines going to our own warehouse (W) last. */
+function renderWarehousePickupDetails(w) {
+  const lines = state.orders
+    .filter((o) => isStillIncoming(o) && (o.expectedDate || todayStr()) === state.orderDate)
+    .flatMap((o) => o.items.filter((l) => l.pickupWarehouseId === w.id).map((l) => ({ ...l, supplierName: o.supplierName || ((state.suppliers.find((s) => s.id === o.supplierId) || {}).name) || '' })));
+  const byName = (a, b) => (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base', numeric: true });
+  const shop = lines.filter((l) => !l.toOwnWarehouse).sort(byName);
+  const wh = lines.filter((l) => l.toOwnWarehouse).sort(byName);
+  const total = lines.reduce((sum, l) => sum + l.qty, 0);
+  const row = (l) => `
+    <div class="row-between" style="gap:8px;padding:8px 0;border-top:1px solid var(--border);">
+      <div style="min-width:0;">
+        <div class="text-sm" style="color:var(--ink);">${escapeHtml(l.name)}${l.toOwnWarehouse ? ' <span style="font-weight:600;color:var(--amber-text);">(W)</span>' : ''}</div>
+        <div class="text-xs muted truncate">${escapeHtml(l.supplierName)}</div>
+      </div>
+      <div class="text-sm" style="font-weight:600;color:var(--ink);flex-shrink:0;">${l.qty}${l.unit ? ' ' + escapeHtml(l.unit) : ''}</div>
+    </div>`;
+  const group = (label, list, warm) => list.length ? `
+    <div style="margin-top:10px;">
+      <div class="text-xs" style="font-weight:600;color:${warm ? 'var(--amber-text)' : 'var(--muted)'};margin-bottom:2px;">${label} · ${list.reduce((s, l) => s + l.qty, 0)}</div>
+      ${list.map(row).join('')}
+    </div>` : '';
+  return `
+    <div class="card mb2" style="padding:12px;">
+      <div class="row-between">
+        <span class="section-label" style="margin-bottom:0;">To pick up · ${formatDateLabel(state.orderDate)}</span>
+        <span class="text-sm" style="font-weight:600;color:${total > 0 ? 'var(--amber-strong)' : 'var(--faint)'};">${total}</span>
+      </div>
+      ${lines.length === 0
+        ? `<p class="text-xs faint" style="margin-top:6px;">Nothing to collect here on this day.</p>`
+        : `${group('To shop', shop, false)}${group('To warehouse', wh, true)}
+           <button data-driver-msg-one="${w.id}" class="btn mt2" style="background:var(--whatsapp);color:#fff;display:flex;align-items:center;gap:6px;">${icon('send', 15, '#fff')} Driver message for this warehouse</button>`}
+    </div>`;
 }
 
 /* ---- Driver message modal ---- */
 function buildDriverMessage() {
   const ordersForDate = state.orders.filter((o) => isStillIncoming(o) && (o.expectedDate || todayStr()) === state.orderDate);
+  // Opened from one warehouse's page → just that warehouse; else the ticked ones.
+  const ids = (state.modal && state.modal.warehouseIds) || state.selectedWarehousesForDriverMsg;
   return state.warehouses
-    .filter((w) => state.selectedWarehousesForDriverMsg.includes(w.id))
+    .filter((w) => ids.includes(w.id))
     .map((w) => {
       const linesHere = ordersForDate.flatMap((o) => o.items).filter((l) => l.pickupWarehouseId === w.id);
       const total = linesHere.reduce((sum, l) => sum + l.qty, 0);
@@ -4939,6 +4978,7 @@ function onModalClick(e) {
   }
   if (btn && btn.dataset.deleteWarehouse) { deleteWarehouse(btn.dataset.deleteWarehouse); return; }
 
+  if (btn && btn.dataset.driverMsgOne) { openModal({ type: 'driver', warehouseIds: [btn.dataset.driverMsgOne], returnTo: state.modal }); return; }
   if (btn && btn.hasAttribute('data-send-driver-message')) {
     const msg = buildDriverMessage();
     sendOrShareMessage('', msg).then(() => {
@@ -6198,7 +6238,7 @@ function handleQuoteModalClick(btn) {
    BOOTSTRAP
    ============================================================ */
 // Must match CACHE_NAME in sw.js (bumped together on every change).
-const APP_VERSION = 'v78';
+const APP_VERSION = 'v79';
 
 /* Offline helper (service worker) + automatic updates. It was dropped by
    accident in July; without it the phone reloads from GitHub, which can serve
