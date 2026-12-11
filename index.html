@@ -4257,30 +4257,30 @@ function renderWarehousePickupDetails(w) {
   const shop = lines.filter((l) => !l.toOwnWarehouse).sort(byName);
   const wh = lines.filter((l) => l.toOwnWarehouse).sort(byName);
   const total = lines.reduce((sum, l) => sum + l.qty, 0);
-  const row = (l) => `
-    <div class="row-between" style="gap:8px;padding:8px 0;border-top:1px solid var(--border);">
-      <div style="min-width:0;">
-        <div class="text-sm" style="color:var(--ink);">${escapeHtml(l.name)}${l.toOwnWarehouse ? ' <span style="font-weight:600;color:var(--amber-text);">(W)</span>' : ''}</div>
-        <div class="text-xs muted truncate">${escapeHtml(l.supplierName)}</div>
-      </div>
-      <div class="text-sm" style="font-weight:600;color:var(--ink);flex-shrink:0;">${l.qty}${l.unit ? ' ' + escapeHtml(l.unit) : ''}</div>
-    </div>`;
-  const group = (label, list, warm) => list.length ? `
-    <div style="margin-top:10px;">
-      <div class="text-xs" style="font-weight:600;color:${warm ? 'var(--amber-text)' : 'var(--muted)'};margin-bottom:2px;">${label} · ${list.reduce((s, l) => s + l.qty, 0)}</div>
-      ${list.map(row).join('')}
-    </div>` : '';
+  const row = (l, first) => `
+    <tr${first ? ' style="border-top:2px solid var(--border);"' : ''}>
+      <td>${escapeHtml(l.name)}${l.toOwnWarehouse ? ' <span style="font-weight:600;color:var(--amber-text);">(W)</span>' : ''}</td>
+      <td class="muted">${escapeHtml(l.supplierName)}</td>
+      <td class="num">${l.qty}${l.unit ? ' ' + escapeHtml(l.unit) : ''}</td>
+    </tr>`;
+  const sum = (list) => list.reduce((t, l) => t + l.qty, 0);
   return `
-    <div class="card mb2" style="padding:12px;">
-      <div class="row-between">
-        <span class="section-label" style="margin-bottom:0;">To pick up · ${formatDateLabel(state.orderDate)}</span>
-        <span class="text-sm" style="font-weight:600;color:${total > 0 ? 'var(--amber-strong)' : 'var(--faint)'};">${total}</span>
-      </div>
-      ${lines.length === 0
-        ? `<p class="text-xs faint" style="margin-top:6px;">Nothing to collect here on this day.</p>`
-        : `${group('To shop', shop, false)}${group('To warehouse', wh, true)}
-           <button data-driver-msg-one="${w.id}" class="btn mt2" style="background:var(--whatsapp);color:#fff;display:flex;align-items:center;gap:6px;">${icon('send', 15, '#fff')} Driver message for this warehouse</button>`}
-    </div>`;
+    <div class="row-between mb2">
+      <span class="section-label" style="margin-bottom:0;">To pick up · ${formatDateLabel(state.orderDate)}</span>
+      <span class="text-sm" style="font-weight:600;color:${total > 0 ? 'var(--amber-strong)' : 'var(--faint)'};">${total}</span>
+    </div>
+    ${lines.length === 0
+      ? `<p class="text-sm muted" style="padding:4px 0 16px;">Nothing to collect here on this day.</p>`
+      : `<table class="cost-table">
+          <thead><tr><th>Item</th><th>From</th><th class="num">Qty</th></tr></thead>
+          <tbody>
+            ${shop.map((l) => row(l, false)).join('')}
+            ${wh.map((l, i) => row(l, i === 0 && shop.length > 0)).join('')}
+          </tbody>
+        </table>
+        <p class="hint" style="margin-top:6px;">${shop.length ? `To shop ${sum(shop)}` : ''}${shop.length && wh.length ? ' · ' : ''}${wh.length ? `<span style="color:var(--amber-text);">To warehouse (W) ${sum(wh)}</span>` : ''}</p>
+        <button data-driver-msg-one="${w.id}" class="btn mt2 mb2" style="background:var(--whatsapp);color:#fff;display:flex;align-items:center;gap:6px;">${icon('send', 15, '#fff')} Driver message for this warehouse</button>`}
+    <div style="border-top:1px solid var(--border);margin:8px 0 16px;"></div>`;
 }
 
 /* ---- Driver message modal ---- */
@@ -6238,7 +6238,7 @@ function handleQuoteModalClick(btn) {
    BOOTSTRAP
    ============================================================ */
 // Must match CACHE_NAME in sw.js (bumped together on every change).
-const APP_VERSION = 'v79';
+const APP_VERSION = 'v80';
 
 /* Offline helper (service worker) + automatic updates. It was dropped by
    accident in July; without it the phone reloads from GitHub, which can serve
