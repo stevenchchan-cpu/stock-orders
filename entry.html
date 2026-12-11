@@ -58,6 +58,7 @@ tr.gone td{text-decoration:line-through;color:var(--faint)}
 .tot td{border-bottom:none;font-weight:700;padding-top:6px}
 .foot{font-size:12px;color:var(--muted);margin-top:4px}
 .foot.warn{color:var(--amber-text)}
+.foot.chg{color:var(--amber-text);background:var(--amber-bg);padding:5px 8px;border-radius:7px}
 .batch{font-size:12px;padding:1px 6px;border-radius:5px;background:var(--tint);white-space:nowrap;display:inline-block;max-width:150px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
 .batch.spot{color:var(--muted);font-style:italic;background:none;padding:0}
 .rcv{width:46px;padding:2px 5px;border:1px solid var(--border);border-radius:8px;text-align:right;font-family:ui-monospace,Menlo,Consolas,monospace;background:#fff}
@@ -357,11 +358,11 @@ function lineRow(o, l, key, e, diff, cancelled) {
   const ordCell = ch && ch.was && ch.was.o !== ord ? `<span class="was">${ch.was.o}</span>${ord}` : ord;
   return `<tr${ch ? ' class="chg"' : ''}>
     <td class="code q">${esc(it && it.itemCode ? it.itemCode : '')}</td>
-    <td>${esc(l.name)}${ch && ch.added ? ' <span class="badge b-chg">added</span>' : ''}</td>
+    <td>${ch && ch.was && ch.was.n !== (l.name || '') ? `<span class="was">${esc(ch.was.n)}</span>` : ''}${esc(l.name)}${ch && ch.added ? ' <span class="badge b-chg">added</span>' : ''}</td>
     <td>${batchText(l)}</td>
     <td class="num q">${ordCell}<span class="small u"> ${esc(l.unit || '')}</span></td>
     <td class="num q">${cancelled ? '' : `<input class="rcv${short ? ' short' : ''}" data-rcv="${esc(o.id)}" data-key="${esc(key)}" value="${esc(rec)}" placeholder="${ord}" inputmode="decimal">`}</td>
-    <td class="num q">${(() => { const pr = linePrice(l); return !pr ? '<span class="small">—</span>' : pr.batch ? `<span title="Batch asking price (no price typed when sent)">${money(pr.v)}</span>` : money(pr.v); })()}</td>
+    <td class="num q">${ch && ch.was && ch.was.p !== (Number(l.price) || 0) ? `<span class="was">${ch.was.p ? money(ch.was.p) : '—'}</span>` : ''}${(() => { const pr = linePrice(l); return !pr ? '<span class="small">—</span>' : pr.batch ? `<span title="Batch asking price (no price typed when sent)">${money(pr.v)}</span>` : money(pr.v); })()}</td>
     <td class="q">${l.toOwnWarehouse ? '<span class="to to-w" title="Company warehouse">倉</span>' : '<span class="to to-s" title="Shop">舖</span>'}</td>
     <td class="q">${wh ? esc(wh.name) : '<span class="small">—</span>'}</td>
   </tr>`;
@@ -389,12 +390,26 @@ function card(o, st) {
     if (r != null) { anyRec = true; recSum += Number(r); if (Number(r) !== ord) notes.push(`${Number(r) < ord ? (ord - Number(r)) + ' short' : (Number(r) - ord) + ' extra'} on ${l.name} (received ${r} of ${ord})`); } else recSum += ord;
     return lineRow(o, l, keys[i], e, diff, false);
   }).join('') + (diff ? diff.removed.map((r) => `<tr class="gone"><td></td><td>${esc(r.n)} <span class="badge b-chg">removed</span></td><td></td><td class="num">${r.o}</td><td colspan="4"></td></tr>`).join('') : '');
-  const sentLine = `Pickup <b>${esc(orderDay(o) === today() ? 'Today ' + dmy(orderDay(o)).split(' ')[1] : dmy(orderDay(o)))}</b> · sent ${esc(hm(o.placedAt))}${sup && sup.isInternalAccount ? ' · own account' : ''}`;
+  const changeNotes = [];
+  if (diff) {
+    (o.items || []).forEach((l, i) => {
+      const ch = diff.changed[keys[i]]; if (!ch) return;
+      if (ch.added) { changeNotes.push(`${l.name}: added (${Number(ordered(l)) || 0})`); return; }
+      const bits = [], w = ch.was, ord = Number(ordered(l)) || 0, pr = Number(l.price) || 0;
+      if (w.o !== ord) bits.push(`qty ${w.o} → ${ord}`);
+      if (w.p !== pr) bits.push(`price ${w.p ? money(w.p) : '—'} → ${pr ? money(pr) : '—'}`);
+      if (w.n !== (l.name || '')) bits.push(`name was ${w.n}`);
+      changeNotes.push(`${l.name}: ${bits.join(', ')}`);
+    });
+    diff.removed.forEach((r) => changeNotes.push(`${r.n}: removed (was ${r.o})`));
+  }
+  const sd = sentDay(o);
+  const sentLine = `Pickup <b>${esc(orderDay(o) === today() ? 'Today ' + dmy(orderDay(o)).split(' ')[1] : dmy(orderDay(o)))}</b> · sent ${sd !== today() ? esc(dmy(sd)) + ' ' : ''}${esc(hm(o.placedAt))}${sup && sup.isInternalAccount ? ' · own account' : ''}`;
   return `<div class="card ${st === 'changed' ? 'changed' : st === 'done' ? 'done' : ''}">
     <div class="head"><span class="sup">${esc(o.supplierName || (sup && sup.name) || '')}</span>${badge}<span class="meta">${sentLine}</span><span class="sp"></span>${btns}</div>
     <div class="tw"><table>${HEAD}${rows}<tr class="tot"><td></td><td>${(o.items || []).length} line${(o.items || []).length === 1 ? '' : 's'}</td><td></td><td class="num">${ordSum}</td><td class="num">${anyRec ? recSum : ''}</td><td colspan="3"></td></tr></table></div>
     ${notes.length ? `<div class="foot warn">${notes.map(esc).join(' · ')}</div>` : ''}
-    ${diff ? '<div class="foot">Highlighted lines changed since it was marked entered.</div>' : ''}
+    ${changeNotes.length ? `<div class="foot chg"><b>Changed since entered:</b> ${changeNotes.map(esc).join(' · ')}</div>` : ''}
   </div>`;
 }
 
@@ -424,7 +439,18 @@ function render() {
   const shown = withSt.filter((x) => (f === 'all' || x.st === f) && match(x.o));
   let body = '';
   if (f === 'cancelled' || (f === 'todo' && cancelled.length)) body += cancelled.map(([id, e]) => cancelledCard(id, e)).join('');
-  if (f !== 'cancelled') {
+  if (f === 'todo') {
+    // By the supplier's default warehouse, in the order set in the app's warehouse setup.
+    const rank = new Map(whOrder().map((w, i) => [String(w.id), i]));
+    const whOf = (o) => { const sup = S.suppliers.get(String(o.supplierId)); return sup && sup.defaultWarehouseId ? String(sup.defaultWarehouseId) : ''; };
+    const rk = (id) => (rank.has(id) ? rank.get(id) : 1e9);
+    let lastWh = null;
+    shown.slice().sort((a, b) => rk(whOf(a.o)) - rk(whOf(b.o)) || String(b.o.placedAt || '').localeCompare(String(a.o.placedAt || ''))).forEach(({ o, st }) => {
+      const id = whOf(o);
+      if (id !== lastWh) { const w = S.warehouses.get(id); body += `<div class="day"${lastWh !== null ? ' style="margin-top:18px;"' : ''}>${esc(w ? w.name : 'No default warehouse')}</div>`; lastWh = id; }
+      body += card(o, st);
+    });
+  } else if (f !== 'cancelled') {
     let lastDay = '';
     shown.forEach(({ o, st }) => {
       const day = o.placedAt ? localDate(new Date(o.placedAt)) : '';
