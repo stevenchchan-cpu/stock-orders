@@ -5168,8 +5168,11 @@ function onModalChange(e) {
      item belongs to one line only. Lines with no stock item ("manual") are
      for added-value goods that aren't in the stock list.
    - Cost per stock unit = the Orders page cost (displayCost). × factor turns
-     it into cost per sale unit. Price = cost ÷ (1 − margin), capped at
-     cost + max $ profit, rounded UP to the next 10¢.
+     it into cost per sale unit. Price = cost ÷ (1 − margin), rounded UP to
+     the next 10¢.
+   - No cost recorded: the line keeps its price from the last recorded cost
+     (baseCost), or a sale price typed by hand (fixedPrice), and shows a
+     "No cost recorded" warning instead of a blank price.
    - baseCost is the cost per stock unit when the line was last saved. The
      price is worked out from it, so it doesn't move by itself; the ↑/↓ arrow
      shows when today's cost differs. Saving the line takes today's cost.
@@ -5271,33 +5274,32 @@ function qRawCost(itemIds, manualCost) {
 }
 function qFactor(f) { const n = Number(f); return n > 0 ? n : 1; }
 function qRoundUp10(x) { return Math.ceil(Math.round(x * 1000) / 100 - 1e-9) / 10; }
-function qCapValue(cap) { return cap === '' || cap == null || !(Number(cap) >= 0) ? null : Number(cap); }
-function qPrice(costPerSaleUnit, margin, cap) {
+function qPrice(costPerSaleUnit, margin) {
   if (!(costPerSaleUnit > 0)) return null;
   const m = Math.min(Math.max(Number(margin) || 0, -100), 90) / 100;
-  let p = costPerSaleUnit / (1 - m);
-  const c = qCapValue(cap);
-  const capped = c != null && costPerSaleUnit + c < p;
-  if (capped) p = costPerSaleUnit + c;
-  return { price: qRoundUp10(p), beforeCap: costPerSaleUnit / (1 - m), capped };
+  const exact = costPerSaleUnit / (1 - m);
+  return { price: qRoundUp10(exact), exact };
 }
 function qLineInfo(line) {
   const raw = qRawCost(line.itemIds, line.manualCost);
   const f = qFactor(line.factor);
   const cur = raw ? raw.cost * f : null;
-  const hasBase = Number(line.baseCost) > 0 && raw && raw.item;
+  const noCost = cur == null;
+  // With no cost now, a stock-item line keeps pricing from its last recorded cost.
+  const hasBase = Number(line.baseCost) > 0 && (line.itemIds || []).length > 0 && (!raw || !!raw.item);
   const base = hasBase ? Number(line.baseCost) * f : cur;
-  const pr = base != null ? qPrice(base, line.margin, line.cap) : null;
+  const pr = base != null ? qPrice(base, line.margin) : null;
   let trend = '';
-  if (hasBase) {
+  if (hasBase && !noCost) {
     // Compare the figures as shown (per sale unit, to the cent), so an arrow
     // never appears between two identical-looking numbers.
     const d = Math.round(cur * 100) - Math.round(base * 100);
     if (d > 0) trend = 'up'; else if (d < 0) trend = 'down';
   }
-  const price = pr ? pr.price : null;
+  let price = pr ? pr.price : null;
+  if (price == null && noCost && Number(line.fixedPrice) > 0) price = Number(line.fixedPrice);
   const margin = price && cur != null ? (price - cur) / price * 100 : null;
-  return { raw, cur, base, price, trend, margin, oldCost: hasBase ? base : null };
+  return { raw, cur, base, price, trend, margin, noCost, lastCost: noCost && hasBase ? base : null, oldCost: hasBase && !noCost ? base : null };
 }
 function qMoney(n) { return (Math.round(n * 100) / 100).toFixed(2); }
 
@@ -5319,7 +5321,7 @@ function syncQuoteLines() {
   });
   state.items.forEach((it) => {
     if (claimed.has(it.id) || it.inactive) return;
-    lines.push({ id: uid(), name: it.name, nameEn: '', catId: '', unit: '', factor: 1, itemIds: [it.id], margin: 15, cap: null, baseCost: null, cuts: [], selected: false });
+    lines.push({ id: uid(), name: it.name, nameEn: '', catId: '', unit: '', factor: 1, itemIds: [it.id], margin: 15, baseCost: null, cuts: [], selected: false });
     changed = true;
   });
   // First time a line has a cost, remember it as the starting point for the arrow.
@@ -5436,7 +5438,8 @@ function renderQuoteCard(l) {
   const arrow = info.trend ? `<span class="q-${info.trend}">${info.trend === 'up' ? '↑' : '↓'} <span class="q-mono">${qMoney(info.oldCost)}</span></span>` : '';
   const mg = info.margin != null ? `<span class="q-mg ${info.margin < 0 ? 'neg' : ''}">$${qMoney(info.price - info.cur)} · ${info.margin.toFixed(1)}%</span>` : '';
   const link = (l.itemIds || []).length > 1 ? `<span class="q-link">🔗${l.itemIds.length}</span>` : '';
-  const cost = info.cur != null ? `<span class="q-mono">$${qMoney(info.cur)}</span>` : '<span class="faint">No cost</span>';
+  const cost = info.cur != null ? `<span class="q-mono">$${qMoney(info.cur)}</span>`
+    : `<span class="q-warn">⚠ No cost recorded</span>${info.lastCost != null ? `<span class="faint">last $${qMoney(info.lastCost)}</span>` : ''}`;
   const ri = state.quoteRent && info.raw && info.raw.info ? info.raw.info : null;
   // Only the FUTURE rent: rent already due is in the Orders page cost already.
   const rent = !ri ? '' : ri.extra > 0.005 ? `<span class="q-rent">+future rent ${qMoney(ri.extra * qFactor(l.factor))}</span>`
@@ -5503,13 +5506,13 @@ function rerenderQuoteList() {
 
 /* ---------- edit line popup ---------- */
 function openQuoteLineEditor(line) {
-  const l = line || { id: null, name: '', nameEn: '', catId: '', unit: '', factor: 1, itemIds: [], margin: 15, cap: null, cuts: [], manual: true, manualCost: '' };
+  const l = line || { id: null, name: '', nameEn: '', catId: '', unit: '', factor: 1, itemIds: [], margin: 15, cuts: [], manual: true, manualCost: '' };
   openPopup({
     type: 'qLine', lineId: l.id,
     draft: {
       name: l.name || '', nameEn: l.nameEn || '', catId: l.catId || '', unit: l.unit || '',
       factor: String(l.factor != null ? l.factor : 1), itemIds: [...(l.itemIds || [])],
-      margin: Number(l.margin) || 0, cap: l.cap == null ? '' : String(l.cap),
+      margin: Number(l.margin) || 0, fixedPrice: Number(l.fixedPrice) > 0 ? Number(l.fixedPrice) : null,
       cuts: (l.cuts || []).map((c) => ({ ...c, price: c.price == null ? '' : String(c.price) })),
       manualCost: l.manualCost == null ? '' : String(l.manualCost), manual: !!l.manual,
       oldBase: Number(l.baseCost) > 0 ? Number(l.baseCost) : null,
@@ -5520,11 +5523,19 @@ function qMarginText(m) {
   const n = Number(m) || 0;
   return String(Math.round(n * 10) / 10);
 }
-// Sale price for the editor draft at today's cost (what Save will give).
-function qDraftPrice(d) {
+// Cost per stock unit for the editor: today's cost, or (stock-item line with
+// no cost recorded now) the last recorded cost, marked stale.
+function qDraftCost(d) {
   const raw = qRawCost(d.itemIds, d.manualCost);
-  if (!raw) return null;
-  const pr = qPrice(raw.cost * qFactor(d.factor), d.margin, d.cap);
+  if (raw) return raw;
+  if (d.itemIds.length && d.oldBase) return { cost: d.oldBase, item: null, stale: true };
+  return null;
+}
+// Sale price for the editor draft (what Save will give).
+function qDraftPrice(d) {
+  const raw = qDraftCost(d);
+  if (!raw) return Number(d.fixedPrice) > 0 ? Number(d.fixedPrice) : null;
+  const pr = qPrice(raw.cost * qFactor(d.factor), d.margin);
   return pr ? pr.price : null;
 }
 function qCutTotalText(d, c) {
@@ -5540,17 +5551,25 @@ function refreshQuoteEditorNumbers(d, skip) {
   (d.cuts || []).forEach((cut, i) => { const el = document.getElementById('qCutTotal' + i); if (el) el.textContent = qCutTotalText(d, cut); });
 }
 function renderQuoteCalc(d) {
-  const raw = qRawCost(d.itemIds, d.manualCost);
-  if (!raw) return `<div class="text-xs muted">No cost yet. ${d.itemIds.length ? 'None of these stock items has a cost on the Orders page.' : 'Type a cost above.'}</div>`;
+  const raw = qDraftCost(d);
+  const warnBox = (t) => `<div class="text-xs" style="color:var(--amber-text);background:var(--amber-bg);border:1px solid var(--amber-border);border-radius:8px;padding:4px 8px;margin-bottom:4px;">⚠ ${t}</div>`;
+  if (!raw) {
+    const fp = Number(d.fixedPrice) > 0 ? Number(d.fixedPrice) : null;
+    return `${warnBox(`No cost recorded${d.itemIds.length ? ' — none of these stock items has a cost on the Orders page' : ''}. Type a sale price above${d.itemIds.length ? '' : ' (or a cost)'}; profit can't be worked out.`)}
+      ${fp ? `<div class="row-between" style="border-top:1px solid var(--border);margin-top:4px;padding-top:4px;font-weight:700;">
+        <span class="text-sm">Sale price <span class="text-xs muted" style="font-weight:400;">(typed)</span></span>
+        <span class="q-mono" style="color:var(--forest);">$${qMoney(fp)}${d.unit ? `<span class="text-xs muted" style="font-family:Inter,sans-serif;font-weight:500;">/${escapeHtml(d.unit)}</span>` : ''}</span>
+      </div>` : ''}`;
+  }
   const f = qFactor(d.factor);
   const cps = raw.cost * f;
-  const pr = qPrice(cps, d.margin, d.cap);
+  const pr = qPrice(cps, d.margin);
   const m = Number(d.margin) || 0;
-  const changed = d.oldBase && raw.item && Math.round(d.oldBase * f * 100) !== Math.round(cps * 100);
+  const changed = !raw.stale && d.oldBase && raw.item && Math.round(d.oldBase * f * 100) !== Math.round(cps * 100);
   return `
+    ${raw.stale ? warnBox(`No cost recorded now. Using the last recorded cost ${qMoney(raw.cost)}.`) : ''}
     ${changed ? `<div class="text-xs" style="color:var(--amber-text);margin-bottom:4px;">Cost changed ${qMoney(d.oldBase)} → ${qMoney(raw.cost)}. Saving updates the price.</div>` : ''}
-    <div class="row-between text-xs muted"><span class="q-mono">${qMoney(raw.cost)} × ${f} = ${qMoney(cps)} ÷ ${(100 - m).toFixed(1).replace(/\.0$/, '')}%</span><span class="q-mono">${qMoney(pr.beforeCap)}</span></div>
-    ${pr.capped ? `<div class="row-between text-xs" style="color:var(--amber-text);"><span>Max profit ${qMoney(qCapValue(d.cap))}${d.typedPrice ? ' limits your typed price' : ''}</span><span class="q-mono">${qMoney(cps + qCapValue(d.cap))}</span></div>` : ''}
+    <div class="row-between text-xs muted"><span class="q-mono">${qMoney(raw.cost)} × ${f} = ${qMoney(cps)} ÷ ${(100 - m).toFixed(1).replace(/\.0$/, '')}%</span><span class="q-mono">${qMoney(pr.exact)}</span></div>
     <div class="row-between" style="border-top:1px solid var(--border);margin-top:4px;padding-top:4px;font-weight:700;">
       <span class="text-sm">Sale price <span class="text-xs muted" style="font-weight:400;">(up to 10¢)</span></span>
       <span class="q-mono" style="color:var(--forest);">$${qMoney(pr.price)}${d.unit ? `<span class="text-xs muted" style="font-family:Inter,sans-serif;font-weight:500;">/${escapeHtml(d.unit)}</span>` : ''}</span>
@@ -5598,8 +5617,7 @@ function renderQuoteLineEditor(p) {
         ${d.itemIds.length === 0 ? `<div class="field"><label>Cost per unit (typed by hand)</label><input type="number" inputmode="decimal" step="any" data-qd="manualCost" value="${escapeHtml(d.manualCost)}" placeholder="0.00"></div>` : ''}
         <div class="row gap2" style="align-items:flex-end;">
           <div class="field flex1"><label>Gross margin %</label><input type="number" inputmode="decimal" step="0.1" id="qMarginInput" data-q-margin value="${escapeHtml(qMarginText(d.margin))}"></div>
-          <div class="field flex1"><label>Sale price $</label><input type="number" inputmode="decimal" step="0.1" id="qPriceInput" data-q-price value="${escapeHtml(qDraftPriceText(d))}" ${qRawCost(d.itemIds, d.manualCost) ? '' : 'disabled placeholder="no cost"'}></div>
-          <div class="field flex1"><label>Max $ profit</label><input type="number" inputmode="decimal" step="0.1" data-qd="cap" value="${escapeHtml(d.cap)}" placeholder="none"></div>
+          <div class="field flex1"><label>Sale price $</label><input type="number" inputmode="decimal" step="0.1" id="qPriceInput" data-q-price value="${escapeHtml(qDraftPriceText(d))}" ${qDraftCost(d) ? '' : 'placeholder="type price"'}></div>
         </div>
         <div class="q-calc" id="qCalc">${renderQuoteCalc(d)}</div>
         <div class="field"><label>Cuts / added value (+ or − $ on the sale price; tap +/− to switch; the quote shows the total)</label>
@@ -5651,16 +5669,19 @@ function saveQuoteLineFromPopup() {
   const p = state.popup;
   const d = p.draft;
   const raw = qRawCost(d.itemIds, null);
+  const anyCost = qDraftCost(d);
   const firstItem = state.items.find((i) => i.id === d.itemIds[0]);
   const name = d.name.trim() || (firstItem ? firstItem.name : '');
   if (!name) { showToast('Give the line a name.'); return; }
   const line = {
     name, nameEn: d.nameEn.trim(), catId: d.catId, unit: d.unit, factor: qFactor(d.factor),
-    itemIds: [...d.itemIds], margin: Number(d.margin) || 0, cap: qCapValue(d.cap),
+    itemIds: [...d.itemIds], margin: Number(d.margin) || 0, cap: null,
+    fixedPrice: !anyCost && Number(d.fixedPrice) > 0 ? Number(d.fixedPrice) : null,
     cuts: d.cuts.filter((c) => qCut(c.cutId)).map((c) => ({ cutId: c.cutId, price: Number(c.price) ? Number(c.price) : null })),
     manual: d.itemIds.length === 0 ? true : !!d.manual && d.itemIds.length === 0,
     manualCost: d.itemIds.length === 0 && Number(d.manualCost) > 0 ? Number(d.manualCost) : null,
-    baseCost: raw && raw.item ? raw.cost : null,
+    // No cost now: keep the last recorded cost so the price doesn't go blank.
+    baseCost: raw && raw.item ? raw.cost : (!raw && d.itemIds.length && d.oldBase ? d.oldBase : null),
   };
   const taken = new Set(line.itemIds);
   let lines = state.quoteLines.map((l) => (l.id === p.lineId ? l : { ...l, itemIds: (l.itemIds || []).filter((id) => !taken.has(id)) }));
@@ -5725,19 +5746,23 @@ function onPopupInput(e) {
     }
     if (t.hasAttribute('data-q-price')) {
       // Typed sale price -> work the margin back out from today's cost.
-      const raw = qRawCost(p.draft.itemIds, p.draft.manualCost);
+      const raw = qDraftCost(p.draft);
       const price = Number(t.value);
-      if (raw && price > 0) {
+      if (!raw) {
+        // No cost recorded: keep the typed price as it is.
+        p.draft.fixedPrice = price > 0 ? price : null;
+        refreshQuoteEditorNumbers(p.draft, 'price');
+        return;
+      }
+      if (price > 0) {
         const cps = raw.cost * qFactor(p.draft.factor);
         p.draft.margin = (price - cps) / price * 100;
-        p.draft.typedPrice = price;
         refreshQuoteEditorNumbers(p.draft, 'price');
       }
       return;
     }
     if (t.dataset.qd) {
       p.draft[t.dataset.qd] = t.value;
-      p.draft.typedPrice = null;
       refreshQuoteEditorNumbers(p.draft);
       return;
     }
@@ -5991,6 +6016,7 @@ function qPdfData(lang) {
   const unitOf = (u) => (en ? (QUOTE_UNIT_EN[u] || u) : u);
   const lines = qActiveLines().filter((l) => l.selected);
   const skipped = [];
+  const noCost = [];
   const cats = [...(state.quoteCats || []).map((c) => ({ cat: c, lines: lines.filter((l) => l.catId === c.id) })),
     { cat: { name: '未分類', nameEn: 'Other' }, lines: lines.filter((l) => !qCat(l.catId)) }];
   const sections = [];
@@ -5999,6 +6025,7 @@ function qPdfData(lang) {
     qSortedLines(s.lines).forEach((l) => {
       const info = qLineInfo(l);
       if (info.price == null) { skipped.push(l.name); return; }
+      if (info.noCost) noCost.push(l.name);
       const unit = unitOf(l.unit || '');
       const g = [{ name: nm(l), price: qMoney(info.price), unit, cut: false }];
       (l.cuts || []).forEach((c) => {
@@ -6010,7 +6037,7 @@ function qPdfData(lang) {
     });
     if (groups.length) sections.push({ title: nm(s.cat), groups });
   });
-  return { sections, skipped };
+  return { sections, skipped, noCost };
 }
 const Q_PDF = { W: 1754, H: 1240, M: 60, rowH: 34, cutH: 25, titleH: 42, headH: 32, top: 196, bottom: 1240 - 100, blockGap: 26 };
 const Q_FONT = '-apple-system, "PingFang TC", "Heiti TC", "Noto Sans CJK TC", "Microsoft JhengHei", sans-serif';
@@ -6085,7 +6112,7 @@ function qLoadImage(src) {
 }
 async function buildQuotePages(lang) {
   const en = lang === 'en';
-  const { sections, skipped } = qPdfData(lang);
+  const { sections, skipped, noCost } = qPdfData(lang);
   const pages = qLayoutBlocks(sections, lang);
   const co = state.company || {};
   const logo = await qLoadImage(co.logo);
@@ -6160,7 +6187,7 @@ async function buildQuotePages(lang) {
     return c.toDataURL('image/jpeg', 0.9);
   });
   const rowCount = sections.reduce((n, s) => n + s.groups.reduce((m, g) => m + g.length, 0), 0);
-  return { images: out, skipped, rowCount };
+  return { images: out, skipped, noCost, rowCount };
 }
 function qDataUrlBytes(url) {
   const b = atob(url.split(',')[1]);
@@ -6235,7 +6262,10 @@ async function fillQuotePreview() {
   const info = document.getElementById('qPreviewInfo');
   if (info) info.textContent = `${res.rowCount} lines · ${res.images.length} page${res.images.length === 1 ? '' : 's'}`;
   const warn = document.getElementById('qPreviewWarn');
-  if (warn) warn.innerHTML = res.skipped.length ? `<div class="card mb2" style="background:var(--amber-bg);border-color:var(--amber-border);"><div class="text-xs" style="color:var(--amber-text);">Left out (no cost yet): ${escapeHtml(res.skipped.join('、'))}</div></div>` : '';
+  const wl = [];
+  if (res.skipped.length) wl.push(`Left out (no cost and no price typed): ${escapeHtml(res.skipped.join('、'))}`);
+  if (res.noCost && res.noCost.length) wl.push(`⚠ No cost recorded (price from last cost or typed): ${escapeHtml(res.noCost.join('、'))}`);
+  if (warn) warn.innerHTML = wl.length ? `<div class="card mb2" style="background:var(--amber-bg);border-color:var(--amber-border);">${wl.map((t) => `<div class="text-xs" style="color:var(--amber-text);">${t}</div>`).join('')}</div>` : '';
   const btn = document.querySelector('[data-q-share]');
   if (btn) btn.disabled = false;
 }
@@ -6269,7 +6299,7 @@ function handleQuoteModalClick(btn) {
    BOOTSTRAP
    ============================================================ */
 // Must match CACHE_NAME in sw.js (bumped together on every change).
-const APP_VERSION = 'v86';
+const APP_VERSION = 'v87';
 
 /* Offline helper (service worker) + automatic updates. It was dropped by
    accident in July; without it the phone reloads from GitHub, which can serve
