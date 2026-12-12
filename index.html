@@ -96,6 +96,13 @@
   .pick-footer { position:fixed; left:0; right:0; bottom:0; z-index:5; background:var(--cream); border-top:1px solid var(--border); padding:12px 20px calc(12px + env(safe-area-inset-bottom)); }
   .batch-tag { font-size:10px; font-weight:600; border-radius:999px; padding:1px 7px; margin-left:4px; }
 
+  .rcv-alert { position:fixed; left:12px; right:12px; top:12px; z-index:55; background:#fff; border:2px solid var(--amber-border); border-radius:14px; box-shadow:0 10px 30px rgba(0,0,0,.22); padding:12px 14px; max-height:60vh; overflow:auto; }
+  .rcv-alert h3 { margin:0 0 6px; font-size:15px; font-weight:700; color:var(--amber-text); }
+  .rcv-alert .ra-line { padding:7px 0; border-top:1px solid var(--tint); font-size:14px; }
+  .rcv-alert .ra-line:first-of-type { border-top:none; }
+  .rcv-alert .ra-sub { font-size:12px; color:var(--muted); margin-top:1px; }
+  .rcv-alert .ra-n { font-weight:700; color:var(--amber-text); }
+  .rcv-alert .ra-ok { margin-top:8px; width:100%; padding:11px; border-radius:10px; background:var(--forest); color:#fff; font-weight:700; font-size:15px; }
   .toast { position:fixed; left:16px; right:16px; top:16px; z-index:60; background:var(--ink); color:var(--cream); padding:12px 16px; border-radius:12px; font-size:14px; font-weight:500; box-shadow:0 8px 24px rgba(0,0,0,.2); }
 
   .row { display:flex; align-items:center; gap:8px; }
@@ -215,6 +222,7 @@
 <div id="modalRoot"></div>
 <div id="popupRoot"></div>
 <div id="toastRoot"></div>
+<div id="rcvAlertRoot"></div>
 
 <script>
 'use strict';
@@ -575,6 +583,31 @@ function persist(key) {
 /* ============================================================
    TOAST
    ============================================================ */
+/* Received-quantity notice: stays on screen until tapped. Kept on this phone only. */
+const RCV_ALERT_KEY = 'stockOrderApp_receivedAlerts';
+function readRcvAlerts() { try { return JSON.parse(readLS(RCV_ALERT_KEY) || '[]'); } catch (e) { return []; } }
+function addRcvAlerts(list) {
+  if (!list.length) return;
+  const all = readRcvAlerts().filter((a) => !list.some((b) => b.id === a.id)).concat(list);
+  writeLS(RCV_ALERT_KEY, JSON.stringify(all));
+  renderRcvAlert();
+}
+function renderRcvAlert() {
+  const root = document.getElementById('rcvAlertRoot');
+  if (!root) return;
+  const list = readRcvAlerts();
+  if (!list.length) { root.innerHTML = ''; return; }
+  const dm = (s) => { if (!s) return ''; const [, m, d] = s.split('-').map(Number); return `${d}/${m}`; };
+  root.innerHTML = `<div class="rcv-alert" role="alert">
+    <h3>⚠️ Received amount different (${list.length})</h3>
+    ${list.map((a) => {
+      const diff = Math.round((a.received - a.ordered) * 1000) / 1000;
+      return `<div class="ra-line"><div><b>${escapeHtml(a.name)}</b> received <span class="ra-n">${a.received}</span> of ${a.ordered} · <span class="ra-n">${diff < 0 ? -diff + ' short' : diff + ' extra'}</span></div>
+        <div class="ra-sub">${escapeHtml(a.supplier || '')}${a.day ? ' · pickup ' + dm(a.day) : ''} · order and batch already corrected</div></div>`;
+    }).join('')}
+    <button class="ra-ok" data-rcv-ok>Got it</button></div>`;
+  root.querySelector('[data-rcv-ok]').onclick = () => { writeLS(RCV_ALERT_KEY, null); renderRcvAlert(); };
+}
 let toastTimer = null;
 function showToast(msg, ms) {
   const root = document.getElementById('toastRoot');
@@ -1464,7 +1497,7 @@ async function cloudSyncEntries(force) {
     const before = JSON.stringify([...(cloud.entries || new Map())].map(([k, v]) => [k, v.enteredAt || '', v.snapJ || '']));
     cloud.entries = entries;
     let applied = 0;
-    const marks = [];
+    const marks = [], newAlerts = [];
     entries.forEach((e, orderId) => {
       const rec = e.received || {}, done = e.applied || {};
       const order = state.orders.find((o) => String(o.id) === orderId);
@@ -1483,6 +1516,8 @@ async function cloudSyncEntries(force) {
         }));
         marks.push([orderId, k, want]);
         applied++;
+        const line = order.items[idx], ord = Number(line.orderedQty != null ? line.orderedQty : line.qty);
+        if (want != null && want !== ord) newAlerts.push({ id: orderId + '|' + k, name: line.name, supplier: order.supplierName || '', day: order.expectedDate || '', ordered: ord, received: want });
       });
     });
     if (marks.length) {
@@ -1496,7 +1531,7 @@ async function cloudSyncEntries(force) {
       b.commit().catch((e) => console.warn('applied marks not saved', e));
     }
     const after = JSON.stringify([...entries].map(([k, v]) => [k, v.enteredAt || '', v.snapJ || '']));
-    if (applied) { renderTab(); showToast(`Received quantities updated on ${applied} line${applied === 1 ? '' : 's'} (batches adjusted).`, 6000); }
+    if (applied) { renderTab(); addRcvAlerts(newAlerts); if (!newAlerts.length) showToast(`Received quantities updated on ${applied} line${applied === 1 ? '' : 's'} (batches adjusted).`, 6000); }
     else if (before !== after && state.tab === 'today') renderTab();
   } catch (e) {
     console.warn('entry sync skipped', e);
@@ -6234,7 +6269,7 @@ function handleQuoteModalClick(btn) {
    BOOTSTRAP
    ============================================================ */
 // Must match CACHE_NAME in sw.js (bumped together on every change).
-const APP_VERSION = 'v81';
+const APP_VERSION = 'v86';
 
 /* Offline helper (service worker) + automatic updates. It was dropped by
    accident in July; without it the phone reloads from GitHub, which can serve
@@ -6278,6 +6313,7 @@ async function bootApp() {
     if (rollLateShipments()) { renderTab(); if (state.modal) renderModal(); }
   });
   setTab('today');
+  renderRcvAlert();
   setTimeout(() => checkLocalSpace(true), 1500);
 }
 bootApp();
