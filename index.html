@@ -1145,12 +1145,17 @@ const cloud = {
   timer: null,
   pending: 0,       // batches written on the phone but not yet confirmed by the server
   lastError: '',
+  pendingSince: 0,  // when the oldest unconfirmed upload started (0 = none waiting)
+  stuckWarned: false,
+  missingData: false, // the cloud has no saved data although this phone does
   lastSyncedAt: null,
   lastRefreshAt: 0,
   editSeq: 0,
   schema: 1,        // 2 = orders carry d/i (recent-only loading). Read from kv/_meta.
 };
 const CLOUD_SCHEMA = 2;
+const CLOUD_STUCK_MS = 30000; // an upload not confirmed after this long is reported as stuck
+const CLOUD_LAST_OK_KEY = 'stockOrderApp_cloudLastOk'; // when the cloud last confirmed a save
 
 function cloudGetConfig() {
   try { return JSON.parse(readLS(CLOUD_CONFIG_KEY) || 'null'); } catch (e) { return null; }
@@ -1186,7 +1191,7 @@ async function cloudInit(config) {
   if (!cloud.db) {
     const app = A.getApps().length ? A.getApp() : A.initializeApp(config);
     cloud.auth = Au.getAuth(app);
-    try { cloud.db = F.initializeFirestore(app, { localCache: F.persistentLocalCache() }); }
+    try { cloud.db = F.initializeFirestore(app, { localCache: F.persistentLocalCache(), experimentalForceLongPolling: true }); }
     catch (e) { console.warn('offline cache unavailable', e); cloud.db = F.getFirestore(app); }
   }
   cloud.user = await new Promise((resolve) => {
@@ -1341,9 +1346,10 @@ function cloudFlush() {
   for (let i = 0; i < ops.length; i += CLOUD_BATCH_MAX) {
     const b = F.writeBatch(cloud.db);
     ops.slice(i, i + CLOUD_BATCH_MAX).forEach(([t, ref, d]) => (t === 'set' ? b.set(ref, d) : b.delete(ref)));
+    if (!cloud.pending) cloud.pendingSince = Date.now();
     cloud.pending++;
     commits.push(b.commit()
-      .then(() => { cloud.lastSyncedAt = new Date(); cloud.lastError = ''; })
+      .then(() => { cloud.lastSyncedAt = new Date(); cloud.lastError = ''; writeLS(CLOUD_LAST_OK_KEY, cloud.lastSyncedAt.toISOString()); })
       .catch((e) => {
         cloud.lastError = (e && (e.code || e.message)) || String(e);
         // What the cloud holds is now uncertain: re-send everything on the next save.
@@ -1351,7 +1357,11 @@ function cloudFlush() {
         showToast('⚠️ Cloud save failed (' + cloud.lastError + '). Tap Sync now in Setup.');
         throw e;
       })
-      .finally(() => { cloud.pending--; renderCloudStatus(); }));
+      .finally(() => {
+        cloud.pending--;
+        if (!cloud.pending) { cloud.pendingSince = 0; cloud.stuckWarned = false; }
+        renderCloudStatus();
+      }));
   }
   renderCloudStatus();
   return Promise.all(commits);
@@ -1360,7 +1370,9 @@ function cloudFlush() {
 // Re-sends the whole state (used by "Sync now" and after a failed save).
 // Only records that differ from the server are written.
 async function cloudPushAll() {
+  cloud.lastError = '';
   const res = await cloudReadAll('server');
+  cloud.missingData = false;
   cloud.known = res.known;
   PERSIST_KEYS.forEach((k) => { cloud.dirty[k] = state[k]; });
   return cloudFlush();
@@ -1374,6 +1386,15 @@ async function cloudBackgroundRefresh(force) {
   const seq = cloud.editSeq;
   let res;
   try { res = await cloudReadAll('server'); } catch (e) { return; } // offline: fine
+  // Safety: the cloud has no saved data but this phone does. Never copy the
+  // empty cloud onto the phone - warn instead, so Sync now can re-upload.
+  if (!res.hasData && (state.items.length || state.suppliers.length || state.orders.length)) {
+    if (!cloud.missingData) showToast('⚠️ The cloud is missing your data. Go to Setup → Cloud sync and tap Sync now.', 10000);
+    cloud.missingData = true;
+    renderCloudStatus();
+    return;
+  }
+  cloud.missingData = false;
   cloud.lastSyncedAt = cloud.pending ? cloud.lastSyncedAt : new Date();
   renderCloudStatus();
   if (cloud.editSeq !== seq || cloud.pending || Object.keys(cloud.dirty).length || Object.keys(pendingWrites).length) return;
@@ -1628,18 +1649,47 @@ function cloudErrorText(e) {
 function cloudStatusText() {
   if (!CLOUD_MODE) return '';
   if (cloud.lastError) return `⚠️ Last save failed: ${cloud.lastError}`;
+  if (cloud.missingData) return '⚠️ The cloud is missing your data. Tap Sync now. Your phone still has it.';
+  if (cloudIsStuck()) return navigator.onLine === false
+    ? '⚠️ Offline — changes are only on this phone until you are back online'
+    : `⚠️ Uploads are not going through (waiting ${cloudWaitText()}). Tap Sync now. If it keeps happening, Export backup.`;
   if (cloud.pending || Object.keys(cloud.dirty).length) return navigator.onLine === false
     ? '⏳ Offline — changes are safe on this phone and will upload when back online'
     : '⏳ Uploading changes…';
   if (cloud.lastSyncedAt) return `✓ All changes saved to the cloud (checked ${cloud.lastSyncedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })})`;
   return '✓ Saved on this phone';
 }
-function renderCloudStatus() {
-  const el = document.getElementById('cloudStatus');
-  if (el) el.textContent = cloudStatusText();
-  const dot = document.getElementById('cloudDot');
-  if (dot) dot.style.background = cloud.lastError ? 'var(--red-text)' : (cloud.pending ? '#E0A800' : '#7FD1A8');
+function cloudIsStuck() {
+  return !!(cloud.pending && cloud.pendingSince && Date.now() - cloud.pendingSince > CLOUD_STUCK_MS);
 }
+function cloudWaitText() {
+  const m = Math.floor((Date.now() - cloud.pendingSince) / 60000);
+  return m < 1 ? 'over 30 seconds' : m + ' min';
+}
+function cloudLastOkText() {
+  const t = readLS(CLOUD_LAST_OK_KEY);
+  if (!t) return 'not yet on this phone';
+  const d = new Date(t);
+  return isNaN(d) ? 'unknown' : d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+function renderCloudStatus() {
+  const bad = cloud.lastError || cloud.missingData || cloudIsStuck();
+  const el = document.getElementById('cloudStatus');
+  if (el) { el.textContent = cloudStatusText(); el.style.color = bad ? 'var(--red-text)' : ''; el.style.fontWeight = bad ? '700' : ''; }
+  const ok = document.getElementById('cloudLastOk');
+  if (ok) ok.textContent = 'Last confirmed by the cloud: ' + cloudLastOkText();
+  const dot = document.getElementById('cloudDot');
+  if (dot) dot.style.background = bad ? 'var(--red-text)' : (cloud.pending ? '#E0A800' : '#7FD1A8');
+}
+// Checks every 10 s for an upload that has been waiting too long, and warns once.
+setInterval(() => {
+  if (!CLOUD_MODE) return;
+  if (cloudIsStuck() && !cloud.stuckWarned) {
+    cloud.stuckWarned = true;
+    showToast('⚠️ Your changes are not reaching the cloud. Go to Setup → Cloud sync and tap Sync now.', 10000);
+  }
+  renderCloudStatus();
+}, 10000);
 
 function renderCloudSection() {
   const open = state.showCloud;
@@ -1654,6 +1704,7 @@ function renderCloudSection() {
       <div class="card mb2">
         <div class="text-sm" style="font-weight:700;">Signed in as ${escapeHtml((cloud.user && cloud.user.email) || '')}</div>
         <div id="cloudStatus" class="text-xs muted" style="margin-top:4px;">${escapeHtml(cloudStatusText())}</div>
+        <div id="cloudLastOk" class="text-xs faint" style="margin-top:4px;">Last confirmed by the cloud: ${escapeHtml(cloudLastOkText())}</div>
         <div class="text-xs faint" style="margin-top:4px;">Data size about ${mbText(PERSIST_KEYS.reduce((n, k) => n + JSON.stringify(state[k] == null ? null : state[k]).length, 0))} MB · free Firebase limit 1 GB</div>
       </div>
       <div class="row gap2 mb2">
@@ -6299,7 +6350,7 @@ function handleQuoteModalClick(btn) {
    BOOTSTRAP
    ============================================================ */
 // Must match CACHE_NAME in sw.js (bumped together on every change).
-const APP_VERSION = 'v87';
+const APP_VERSION = 'v88';
 
 /* Offline helper (service worker) + automatic updates. It was dropped by
    accident in July; without it the phone reloads from GitHub, which can serve
