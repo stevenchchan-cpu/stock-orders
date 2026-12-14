@@ -1156,6 +1156,15 @@ const cloud = {
 const CLOUD_SCHEMA = 2;
 const CLOUD_STUCK_MS = 30000; // an upload not confirmed after this long is reported as stuck
 const CLOUD_LAST_OK_KEY = 'stockOrderApp_cloudLastOk'; // when the cloud last confirmed a save
+// Change-only refresh: every write stamps the doc with u (server time). A refresh
+// then asks only for docs with u newer than the last one it saw, so an unchanged
+// cloud costs ~10 reads instead of thousands. Deletes leave a note in _del.
+const CLOUD_PULL_KEY = 'stockOrderApp_cloudPull_';    // + uid -> ms of the newest u seen
+const CLOUD_PULL_OVERLAP_MS = 60000;                 // re-read the last minute, so nothing slips between queries
+const CLOUD_DEL_KEEP_DAYS = 30;                       // delete notes older than this are cleaned up
+function cloudGetPull() { const v = Number(readLS(CLOUD_PULL_KEY + (cloud.user && cloud.user.uid))); return v > 0 ? v : 0; }
+function cloudSetPull(ms) { if (cloud.user && ms > 0) writeLS(CLOUD_PULL_KEY + cloud.user.uid, String(Math.round(ms))); }
+function cloudUms(v) { return v && v.u && typeof v.u.toMillis === 'function' ? v.u.toMillis() : 0; }
 
 function cloudGetConfig() {
   try { return JSON.parse(readLS(CLOUD_CONFIG_KEY) || 'null'); } catch (e) { return null; }
@@ -1244,28 +1253,46 @@ function cloudSameList(a, b) {
 async function cloudReadAll(source) {
   const F = cloud.fb.fs;
   const get = source === 'cache' ? F.getDocsFromCache : F.getDocsFromServer;
-  const data = {}, known = {}, lists = {}, orders = {};
-  let hasData = false, savedAt = null, logo = null, schema = 1, ordersMissingFields = false;
+  const data = {}, known = {}, lists = {}, orders = {}, us = {};
+  let hasData = false, savedAt = null, logo = null, schema = 1, ordersMissingFields = false, maxU = 0;
   const kv = await get(F.collection(cloud.db, 'users', cloud.user.uid, 'kv'));
   kv.forEach((d) => {
+    maxU = Math.max(maxU, cloudUms(d.data()));
     if (d.id !== '_meta') return;
     hasData = true;
     try { const m = JSON.parse(d.data().j); savedAt = m.savedAt; schema = Number(m.v) || 1; } catch (e) { /* ignore */ }
   });
-  const recentOnly = schema >= 2;
+  // With no _meta (empty or damaged cloud) still load only recent orders, so a
+  // re-upload can never delete older history it didn't load.
+  const recentOnly = schema >= 2 || !hasData;
   await Promise.all(RECORD_KEYS.map(async (key) => {
     const ref = (key === 'orders' && recentOnly)
       ? F.query(cloudColl(key), F.where('d', '>=', cloudRecentCutoff()))
       : cloudColl(key);
     const snap = await get(ref);
-    const m = new Map();
+    const m = new Map(), um = new Map();
     snap.forEach((d) => {
       const v = d.data();
       if (key === 'orders' && v.d == null) ordersMissingFields = true;
       m.set(d.id, v.j);
+      const u = cloudUms(v);
+      if (u) { um.set(d.id, u); maxU = Math.max(maxU, u); }
+      if (d.metadata && d.metadata.hasPendingWrites) um.set(d.id, Infinity); // saved here, not yet uploaded: never hide
     });
-    lists[key] = m;
+    lists[key] = m; us[key] = um;
   }));
+  // Records another phone deleted: their delete notes are in _del. From the
+  // phone's own copy (free) they hide docs the copy still holds; on the server
+  // the deleted docs are gone anyway.
+  if (source === 'cache') {
+    try {
+      const dels = await F.getDocsFromCache(F.collection(cloud.db, 'users', cloud.user.uid, '_del'));
+      dels.forEach((d) => {
+        const v = d.data(), m = lists[v.k];
+        if (m && m.has(v.r) && (us[v.k].get(v.r) || 0) < cloudUms(v)) m.delete(v.r);
+      });
+    } catch (e) { /* no notes cached: nothing to hide */ }
+  }
   kv.forEach((d) => {
     const j = d.data().j;
     if (d.id === '_meta') return;
@@ -1290,7 +1317,110 @@ async function cloudReadAll(source) {
     if (key === 'orders') sortOrders(data[key]);
     known[key] = { docs: m, order: key === 'orders' ? null : (orders[key] || '[]') };
   });
-  return { data, known, hasData, savedAt, schema, ordersMissingFields };
+  return { data, known, hasData, savedAt, schema, ordersMissingFields, maxU };
+}
+
+// Same shape as cloudReadAll's data, rebuilt from a known map.
+function cloudBuildData(known) {
+  const data = {};
+  PERSIST_KEYS.forEach((k) => {
+    if (RECORD_KEYS.includes(k) || known[k] == null) return;
+    try { data[k] = JSON.parse(known[k]); } catch (e) { console.error('bad cloud setting', k); }
+  });
+  if (known._companyLogo != null) {
+    let logo = null;
+    try { logo = JSON.parse(known._companyLogo); } catch (e) { /* ignore */ }
+    if (logo != null) data.company = { ...(data.company || {}), logo };
+  }
+  RECORD_KEYS.forEach((key) => {
+    const kn = known[key] || { docs: new Map(), order: null };
+    const m = kn.docs;
+    let ids = [];
+    try { ids = JSON.parse(kn.order || '[]'); } catch (e) { ids = []; }
+    const seen = new Set();
+    const ordered = key === 'orders' ? [...m.keys()] : ids.filter((id) => m.has(id) && !seen.has(id) && seen.add(id));
+    if (key !== 'orders') [...m.keys()].filter((id) => !seen.has(id)).sort().forEach((id) => ordered.push(id));
+    data[key] = [];
+    ordered.forEach((id) => {
+      try { data[key].push(JSON.parse(m.get(id))); } catch (e) { console.error('bad cloud record', key, id); }
+    });
+    if (key === 'orders') sortOrders(data[key]);
+  });
+  return data;
+}
+
+// Reads only what changed on the server since the last refresh, and returns the
+// updated known map. Returns null when a full read is needed instead.
+async function cloudReadChanges() {
+  const since = cloudGetPull();
+  if (!since || !RECORD_KEYS.every((k) => cloud.known[k] && cloud.known[k].docs)) return null;
+  if (Date.now() - since > (CLOUD_DEL_KEEP_DAYS - 5) * 86400000) return null; // delete notes may be gone
+  const F = cloud.fb.fs;
+  const meta = await F.getDocFromServer(cloudKvDoc('_meta'));
+  if (!meta.exists()) return { hasData: false };
+  const ts = F.Timestamp.fromMillis(since - CLOUD_PULL_OVERLAP_MS);
+  const newer = (coll) => F.getDocsFromServer(F.query(coll, F.where('u', '>', ts)));
+  const base = (name) => F.collection(cloud.db, 'users', cloud.user.uid, name);
+  const [recSnaps, kvSnap, delSnap] = await Promise.all([
+    Promise.all(RECORD_KEYS.map((k) => newer(cloudColl(k)))),
+    newer(base('kv')),
+    newer(base('_del')),
+  ]);
+  let maxU = cloudUms(meta.data());
+  const next = { ...cloud.known };
+  const touched = {}; // key -> Map(id -> u) changed this round
+  const docsOf = (k) => {
+    if (!touched[k]) { touched[k] = new Map(); next[k] = { docs: new Map(next[k].docs), order: next[k].order }; }
+    return next[k].docs;
+  };
+  const cutoff = cloudRecentCutoff();
+  RECORD_KEYS.forEach((k, i) => {
+    recSnaps[i].forEach((d) => {
+      const v = d.data(), u = cloudUms(v);
+      maxU = Math.max(maxU, u);
+      // An older order (outside the 90 days) edited elsewhere isn't loaded on this phone.
+      if (k === 'orders' && v.d && v.d < cutoff && !next[k].docs.has(d.id)) return;
+      docsOf(k).set(d.id, v.j);
+      touched[k].set(d.id, u);
+    });
+  });
+  delSnap.forEach((d) => {
+    const v = d.data(), u = cloudUms(v);
+    maxU = Math.max(maxU, u);
+    if (!RECORD_KEYS.includes(v.k) || !next[v.k].docs.has(v.r)) return;
+    if (touched[v.k] && (touched[v.k].get(v.r) || 0) > u) return; // re-added after the delete
+    docsOf(v.k).delete(v.r);
+  });
+  kvSnap.forEach((d) => {
+    const v = d.data();
+    maxU = Math.max(maxU, cloudUms(v));
+    if (d.id === '_meta') return;
+    if (d.id.startsWith('_order_')) {
+      const k = d.id.slice(7);
+      if (RECORD_KEYS.includes(k)) { docsOf(k); next[k].order = v.j; }
+      return;
+    }
+    next[d.id] = v.j;
+  });
+  return { hasData: true, known: next, maxU };
+}
+
+// Once a day: removes delete notes older than CLOUD_DEL_KEEP_DAYS.
+async function cloudPruneDeleteNotes() {
+  const day = todayStr();
+  if (readLS('stockOrderApp_cloudDelPruned') === day) return;
+  writeLS('stockOrderApp_cloudDelPruned', day);
+  try {
+    const F = cloud.fb.fs;
+    const old = F.Timestamp.fromMillis(Date.now() - CLOUD_DEL_KEEP_DAYS * 86400000);
+    const snap = await F.getDocsFromServer(F.query(F.collection(cloud.db, 'users', cloud.user.uid, '_del'), F.where('u', '<', old)));
+    const refs = []; snap.forEach((d) => refs.push(d.ref));
+    for (let i = 0; i < refs.length; i += CLOUD_BATCH_MAX) {
+      const b = F.writeBatch(cloud.db);
+      refs.slice(i, i + CLOUD_BATCH_MAX).forEach((r) => b.delete(r));
+      await b.commit();
+    }
+  } catch (e) { console.warn('delete-note clean-up skipped', e); }
 }
 
 function cloudApplyToState(data) {
@@ -1311,6 +1441,7 @@ function cloudFlush() {
   if (!cloud.user || !cloud.db) return Promise.resolve();
   const F = cloud.fb.fs;
   const ops = [];
+  const delNote = (key, id) => F.doc(cloud.db, 'users', cloud.user.uid, '_del', (key + '~' + id).replace(/\//g, '_'));
   Object.keys(cloud.dirty).forEach((key) => {
     const value = cloud.dirty[key];
     if (RECORD_KEYS.includes(key)) {
@@ -1322,7 +1453,11 @@ function cloudFlush() {
       });
       // Only records loaded on this phone can be deleted: older orders that
       // were never loaded are left alone.
-      prev.docs.forEach((_, id) => { if (!next.docs.has(id)) ops.push(['del', F.doc(cloudColl(key), id)]); });
+      prev.docs.forEach((_, id) => {
+        if (next.docs.has(id)) return;
+        ops.push(['del', F.doc(cloudColl(key), id)]);
+        ops.push(['set', delNote(key, id), { k: key, r: id }]); // tells other phones it was deleted
+      });
       if (isOrders) next.order = null;
       else if (prev.order !== next.order) ops.push(['set', cloudKvDoc('_order_' + key), { j: next.order }]);
       next.recs = null;
@@ -1345,7 +1480,7 @@ function cloudFlush() {
   const commits = [];
   for (let i = 0; i < ops.length; i += CLOUD_BATCH_MAX) {
     const b = F.writeBatch(cloud.db);
-    ops.slice(i, i + CLOUD_BATCH_MAX).forEach(([t, ref, d]) => (t === 'set' ? b.set(ref, d) : b.delete(ref)));
+    ops.slice(i, i + CLOUD_BATCH_MAX).forEach(([t, ref, d]) => (t === 'set' ? b.set(ref, { ...d, u: F.serverTimestamp() }) : b.delete(ref)));
     if (!cloud.pending) cloud.pendingSince = Date.now();
     cloud.pending++;
     commits.push(b.commit()
@@ -1374,6 +1509,7 @@ async function cloudPushAll() {
   const res = await cloudReadAll('server');
   cloud.missingData = false;
   cloud.known = res.known;
+  cloudSetPull(res.maxU || (Date.now() - 300000));
   PERSIST_KEYS.forEach((k) => { cloud.dirty[k] = state[k]; });
   return cloudFlush();
 }
@@ -1385,7 +1521,11 @@ async function cloudBackgroundRefresh(force) {
   cloud.lastRefreshAt = Date.now();
   const seq = cloud.editSeq;
   let res;
-  try { res = await cloudReadAll('server'); } catch (e) { return; } // offline: fine
+  try {
+    res = await cloudReadChanges();
+    if (res && res.hasData) res.incremental = true;
+    else if (!res) res = await cloudReadAll('server'); // first time, or too long since the last refresh
+  } catch (e) { return; } // offline: fine
   // Safety: the cloud has no saved data but this phone does. Never copy the
   // empty cloud onto the phone - warn instead, so Sync now can re-upload.
   if (!res.hasData && (state.items.length || state.suppliers.length || state.orders.length)) {
@@ -1397,15 +1537,19 @@ async function cloudBackgroundRefresh(force) {
   cloud.missingData = false;
   cloud.lastSyncedAt = cloud.pending ? cloud.lastSyncedAt : new Date();
   renderCloudStatus();
+  cloudPruneDeleteNotes();
   if (cloud.editSeq !== seq || cloud.pending || Object.keys(cloud.dirty).length || Object.keys(pendingWrites).length) return;
   if (state.modal || state.popup) return;
+  // Only move the bookmark once the changes are actually taken in.
+  const pullTo = res.maxU || (res.incremental ? 0 : Date.now() - 300000);
   const changed = cloud.known._companyLogo !== res.known._companyLogo
     || PERSIST_KEYS.some((k) => (RECORD_KEYS.includes(k)
       ? !cloudSameList(cloud.known[k], res.known[k])
       : cloud.known[k] !== res.known[k]));
-  if (!changed) return;
-  cloudApplyToState(res.data);
+  if (!changed) { if (pullTo) cloudSetPull(pullTo); return; }
+  cloudApplyToState(res.incremental ? cloudBuildData(res.known) : res.data);
   cloud.known = res.known;
+  if (pullTo) cloudSetPull(pullTo);
   ensureQuoteDefaults();
   renderTab();
   showToast('Updated with changes from the cloud.');
@@ -1431,13 +1575,13 @@ async function cloudMigrateOrders() {
     for (let i = 0; i < writes.length; i += CLOUD_BATCH_MAX) {
       const b = F.writeBatch(cloud.db);
       // merge: only adds d/i, never overwrites an order edited meanwhile
-      writes.slice(i, i + CLOUD_BATCH_MAX).forEach(([ref, f]) => b.set(ref, f, { merge: true }));
+      writes.slice(i, i + CLOUD_BATCH_MAX).forEach(([ref, f]) => b.set(ref, { ...f, u: F.serverTimestamp() }, { merge: true }));
       await b.commit();
     }
     cloud.schema = CLOUD_SCHEMA;
     const b = F.writeBatch(cloud.db);
     b.delete(cloudKvDoc('_order_orders')); // orders no longer use an order list
-    b.set(cloudKvDoc('_meta'), { j: JSON.stringify({ savedAt: new Date().toISOString(), v: cloud.schema }) });
+    b.set(cloudKvDoc('_meta'), { j: JSON.stringify({ savedAt: new Date().toISOString(), v: cloud.schema }), u: F.serverTimestamp() });
     await b.commit();
   } catch (e) {
     console.warn('order update will retry next open', e);
@@ -1510,11 +1654,18 @@ async function cloudSyncEntries(force) {
   cloud.syncingEntries = true; cloud.lastEntrySync = Date.now();
   try {
     const F = cloud.fb.fs;
-    const ref = F.query(cloudColl('entry'), F.where('d', '>=', cloudRecentCutoff()));
-    let snap;
-    try { snap = await F.getDocsFromServer(ref); } catch (e) { snap = await F.getDocsFromCache(ref); }
-    const entries = new Map();
-    snap.forEach((d) => entries.set(d.id, d.data()));
+    // After the first full read, only entries changed since then are fetched.
+    const since = cloud.entries && cloud.entriesPull ? cloud.entriesPull : 0;
+    const cutoff = cloudRecentCutoff();
+    const ref = since
+      ? F.query(cloudColl('entry'), F.where('u', '>', F.Timestamp.fromMillis(since - CLOUD_PULL_OVERLAP_MS)))
+      : F.query(cloudColl('entry'), F.where('d', '>=', cutoff));
+    let snap, fromServer = true;
+    try { snap = await F.getDocsFromServer(ref); } catch (e) { snap = await F.getDocsFromCache(ref); fromServer = false; }
+    const entries = since ? new Map(cloud.entries) : new Map();
+    let maxU = 0;
+    snap.forEach((d) => { const v = d.data(); maxU = Math.max(maxU, cloudUms(v)); if (!v.d || v.d >= cutoff) entries.set(d.id, v); });
+    if (fromServer) cloud.entriesPull = maxU || since || (Date.now() - 300000);
     const before = JSON.stringify([...(cloud.entries || new Map())].map(([k, v]) => [k, v.enteredAt || '', v.snapJ || '']));
     cloud.entries = entries;
     let applied = 0;
@@ -1546,7 +1697,7 @@ async function cloudSyncEntries(force) {
       const byOrder = {};
       marks.forEach(([id, k, v]) => { (byOrder[id] = byOrder[id] || {})[k] = v; });
       Object.keys(byOrder).forEach((id) => {
-        b.set(F.doc(cloudColl('entry'), id), { applied: byOrder[id] }, { merge: true });
+        b.set(F.doc(cloudColl('entry'), id), { applied: byOrder[id], u: F.serverTimestamp() }, { merge: true });
         const e = entries.get(id); e.applied = { ...(e.applied || {}), ...byOrder[id] };
       });
       b.commit().catch((e) => console.warn('applied marks not saved', e));
@@ -6350,7 +6501,7 @@ function handleQuoteModalClick(btn) {
    BOOTSTRAP
    ============================================================ */
 // Must match CACHE_NAME in sw.js (bumped together on every change).
-const APP_VERSION = 'v88';
+const APP_VERSION = 'v89';
 
 /* Offline helper (service worker) + automatic updates. It was dropped by
    accident in July; without it the phone reloads from GitHub, which can serve

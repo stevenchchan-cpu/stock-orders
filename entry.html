@@ -309,7 +309,7 @@ function openData() {
 async function writeEntry(orderId, fields) {
   const F = fb.F;
   const b = F.writeBatch(db);
-  b.set(F.doc(db, 'users', owner, 'entry', orderId), fields, { merge: true });
+  b.set(F.doc(db, 'users', owner, 'entry', orderId), { ...fields, u: F.serverTimestamp() }, { merge: true });
   try { await b.commit(); } catch (e) { toast('Not saved: ' + (e.code || e.message)); throw e; }
 }
 function markEntered(o) { return writeEntry(o.id, { d: orderDay(o), enteredAt: new Date().toISOString(), enteredBy: user.email || user.uid, snapJ: JSON.stringify(snapOf(o)) }); }
