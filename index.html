@@ -687,8 +687,12 @@ function fillSupplierList(pick) {
     : '<div class="none">No supplier matches</div>';
   list.scrollTop = 0;
 }
+// Where the page was when a picker opened, so closing it without picking puts it back.
+let supPickerScroll = null, supLastTouch = 0;
+function supScroller(pick) { return pick.closest('.modal-page') || document.scrollingElement; }
 function openSupplierPicker(pick) {
   if (pick.classList.contains('open')) return;
+  supPickerScroll = supScroller(pick).scrollTop;
   const box = pick.querySelector('[data-sup-search]');
   pick.classList.add('open');
   if (box.dataset.name) box.placeholder = box.dataset.name; // current one stays visible in grey
@@ -708,19 +712,28 @@ function closeSupplierPicker(pick) {
   box.value = box.dataset.name;
   box.blur();
 }
-// Closing without picking. On a cart line the box goes away completely.
+// Closing without picking works like Esc: old supplier, old scroll spot,
+// and on a cart line the box goes away completely.
 function dismissSupplierPicker(pick) {
   const lineId = pick.querySelector('input[type=hidden]').dataset.setSupplier;
+  const scroller = supScroller(pick), y = supPickerScroll;
   closeSupplierPicker(pick);
-  if (!lineId) return;
-  if (state.editingSupplierFor === lineId) state.editingSupplierFor = null;
-  (pick.closest('.mt1') || pick).remove();
+  if (lineId) {
+    if (state.editingSupplierFor === lineId) state.editingSupplierFor = null;
+    (pick.closest('.mt1') || pick).remove();
+  }
+  // Moved straight into another field: leave the page where that field is.
+  const a = document.activeElement;
+  if (y == null || (a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName))) return;
+  scroller.scrollTo({ top: y, behavior: 'instant' });
+  // Again once the iPhone keyboard has slid away, unless the screen's been touched since.
+  const at = Date.now();
+  setTimeout(() => { if (supLastTouch <= at && scroller.isConnected && !document.querySelector('.sup-pick.open')) scroller.scrollTo({ top: y, behavior: 'instant' }); }, 350);
 }
 function chooseSupplier(pick, id) {
   const hidden = pick.querySelector('input[type=hidden]');
   if (hidden.value === id) { // same supplier: nothing to change (and a cart line keeps its batch)
-    closeSupplierPicker(pick);
-    if (hidden.dataset.setSupplier) { state.editingSupplierFor = null; renderTab(); }
+    dismissSupplierPicker(pick);
     return;
   }
   const s = id ? state.suppliers.find((x) => x.id === id) : { name: pick.dataset.blank };
@@ -739,7 +752,9 @@ function initSupplierPickers() {
     pick.classList.add('open');
     fillSupplierList(pick);
   });
+  document.addEventListener('pointerdown', () => { supLastTouch = Date.now(); }, true);
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { document.querySelectorAll('.sup-pick.open').forEach(dismissSupplierPicker); return; }
     if (!e.target.matches || !e.target.matches('[data-sup-search]') || e.key !== 'Enter') return;
     if (e.isComposing || e.keyCode === 229) return; // still choosing a Chinese character
     e.preventDefault();
@@ -753,19 +768,12 @@ function initSupplierPickers() {
     if (opt) { e.stopPropagation(); chooseSupplier(opt.closest('.sup-pick'), opt.dataset.supChoose); return; }
     const inside = e.target.closest('.sup-pick');
     if (inside && e.target.matches('[data-sup-search]')) openSupplierPicker(inside); // tapping again after a close
-    document.querySelectorAll('.sup-pick.open').forEach((pick) => {
-      if (pick === inside) return;
-      // Typed something but never tapped a name: don't quietly save the old supplier.
-      if (pick.querySelector('[data-sup-search]').value.trim() && e.target.closest('[data-save-item], [data-save-shipment]')) {
-        e.stopPropagation();
-        showToast('Tap a supplier from the list first');
-        return;
-      }
-      // Tapping the same line's ⇄ again: its own handler closes the box.
-      const swap = e.target.closest('[data-edit-supplier]');
-      if (swap && swap.dataset.editSupplier === pick.querySelector('input[type=hidden]').dataset.setSupplier) return;
-      dismissSupplierPicker(pick);
-    });
+    // A tap anywhere else only closes the list (like Esc); it doesn't also press what's underneath.
+    const open = [...document.querySelectorAll('.sup-pick.open')].filter((pick) => pick !== inside);
+    if (!open.length) return;
+    e.stopPropagation();
+    e.preventDefault();
+    open.forEach(dismissSupplierPicker);
   }, true);
 }
 
@@ -2397,7 +2405,7 @@ function renderTab() {
   if (typed && typed.id) {
     const hid = [...main.querySelectorAll('.sup-pick input[type=hidden]')].find((h) => (h.dataset.setSupplier || h.id) === typed.id);
     const box = hid && hid.closest('.sup-pick').querySelector('[data-sup-search]');
-    if (box) { box.focus(); openSupplierPicker(box.closest('.sup-pick')); box.value = typed.text; fillSupplierList(box.closest('.sup-pick')); }
+    if (box) { const y = supPickerScroll; box.focus({ preventScroll: true }); openSupplierPicker(box.closest('.sup-pick')); supPickerScroll = y; box.value = typed.text; fillSupplierList(box.closest('.sup-pick')); }
   }
 }
 
@@ -5276,7 +5284,7 @@ function onMainClick(e) {
   if (btn.dataset.toggleWarehouse) { toggleCartWarehouse(btn.dataset.toggleWarehouse); renderTab(); return; }
   if (btn.hasAttribute('data-scroll-to-missing-pickup')) { scrollToMissingPickup(); return; }
   if (btn.dataset.editPickup) { state.editingPickupFor = state.editingPickupFor === btn.dataset.editPickup ? null : btn.dataset.editPickup; state.editingSupplierFor = null; renderTab(); return; }
-  if (btn.dataset.editSupplier) { state.editingSupplierFor = state.editingSupplierFor === btn.dataset.editSupplier ? null : btn.dataset.editSupplier; state.editingPickupFor = null; renderTab(); const box = document.querySelector('#mainContent .sup-pick [data-sup-search]'); if (box) box.focus(); return; }
+  if (btn.dataset.editSupplier) { state.editingSupplierFor = state.editingSupplierFor === btn.dataset.editSupplier ? null : btn.dataset.editSupplier; state.editingPickupFor = null; renderTab(); const box = document.querySelector('#mainContent .sup-pick [data-sup-search]'); if (box) box.focus({ preventScroll: true }); return; }
   if (btn.dataset.editSendAs) {
     const line = state.cart.find((c) => c.id === btn.dataset.editSendAs);
     if (line) openPopup({ type: 'sendAs', lineId: line.id, value: line.sendAs || '' });
@@ -6789,7 +6797,7 @@ function handleQuoteModalClick(btn) {
    BOOTSTRAP
    ============================================================ */
 // Must match CACHE_NAME in sw.js (bumped together on every change).
-const APP_VERSION = 'v96';
+const APP_VERSION = 'v97';
 
 /* Offline helper (service worker) + automatic updates. It was dropped by
    accident in July; without it the phone reloads from GitHub, which can serve
