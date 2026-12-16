@@ -1641,6 +1641,12 @@ function entryChangedSince(o, e) {
   const now = entrySnapOf(o);
   const ka = Object.keys(old), kb = Object.keys(now);
   if (ka.length !== kb.length) return true;
+  // The page shows the batch's price on batch lines, so the line price doesn't count there.
+  const keys = entryLineKeys(o.items);
+  (o.items || []).forEach((l, i) => {
+    const sh = l.shipmentId && state.shipments.find((s) => s.id === l.shipmentId);
+    if (sh && Number(sh.askingPrice) > 0 && old[keys[i]]) old[keys[i]].p = now[keys[i]].p;
+  });
   // pickup warehouse changes are information only
   return kb.some((k) => !old[k] || old[k].o !== now[k].o || old[k].p !== now[k].p || old[k].n !== now[k].n);
 }
@@ -6533,7 +6539,7 @@ function handleQuoteModalClick(btn) {
    BOOTSTRAP
    ============================================================ */
 // Must match CACHE_NAME in sw.js (bumped together on every change).
-const APP_VERSION = 'v90';
+const APP_VERSION = 'v91';
 
 /* Offline helper (service worker) + automatic updates. It was dropped by
    accident in July; without it the phone reloads from GitHub, which can serve

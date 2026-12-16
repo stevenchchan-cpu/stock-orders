@@ -201,6 +201,9 @@ function diffSince(o, e) {
   if (!e || !e.snapJ) return null;
   let old; try { old = JSON.parse(e.snapJ); } catch (x) { return null; }
   const now = snapOf(o), changed = {}, removed = [];
+  // Lines priced from their batch don't show the line price, so ignore changes to it.
+  const keys = lineKeys(o.items);
+  (o.items || []).forEach((l, i) => { if (old[keys[i]] && batchPrice(l)) old[keys[i]].p = now[keys[i]].p; });
   Object.keys(now).forEach((k) => {
     const a = old[k], b = now[k];
     if (!a) changed[k] = { added: true };
@@ -342,12 +345,17 @@ function batchText(l) {
   if (l.spot) return '<span class="batch spot">Spot</span>';
   return '<span class="small">—</span>';
 }
-// Price typed in the cart when sent; otherwise the batch's asking price.
-function linePrice(l) {
-  if (Number(l.price) > 0) return { v: Number(l.price), batch: false };
+// A batch line shows the batch's own price: the line's price is pre-filled with
+// the item's latest spot/quoted price, so it can't be trusted for a batch.
+// Spot lines (and batches with no price) show the price on the line.
+function batchPrice(l) {
   const sh = l.shipmentId && S.shipments.get(String(l.shipmentId));
-  if (sh && Number(sh.askingPrice) > 0) return { v: Number(sh.askingPrice), batch: true };
-  return null;
+  return sh && Number(sh.askingPrice) > 0 ? Number(sh.askingPrice) : 0;
+}
+function linePrice(l) {
+  const bp = batchPrice(l);
+  if (bp) return { v: bp, batch: true };
+  return Number(l.price) > 0 ? { v: Number(l.price), batch: false } : null;
 }
 function lineRow(o, l, key, e, diff, cancelled) {
   const it = S.items.get(String(l.itemId));
@@ -363,7 +371,7 @@ function lineRow(o, l, key, e, diff, cancelled) {
     <td>${batchText(l)}</td>
     <td class="num q">${ordCell}<span class="small u"> ${esc(l.unit || '')}</span></td>
     <td class="num q">${cancelled ? '' : `<input class="rcv${short ? ' short' : ''}" data-rcv="${esc(o.id)}" data-key="${esc(key)}" value="${esc(rec)}" placeholder="${ord}" inputmode="decimal">`}</td>
-    <td class="num q">${ch && ch.was && ch.was.p !== (Number(l.price) || 0) ? `<span class="was">${ch.was.p ? money(ch.was.p) : '—'}</span>` : ''}${(() => { const pr = linePrice(l); return !pr ? '<span class="small">—</span>' : pr.batch ? `<span title="Batch asking price (no price typed when sent)">${money(pr.v)}</span>` : money(pr.v); })()}</td>
+    <td class="num q">${ch && ch.was && ch.was.p !== (Number(l.price) || 0) ? `<span class="was">${ch.was.p ? money(ch.was.p) : '—'}</span>` : ''}${(() => { const pr = linePrice(l); return !pr ? '<span class="small">—</span>' : pr.batch ? `<span title="Batch price">${money(pr.v)}</span>` : money(pr.v); })()}</td>
     <td class="q">${l.toOwnWarehouse ? '<span class="to to-w" title="Company warehouse">倉</span>' : '<span class="to to-s" title="Shop">舖</span>'}</td>
     <td class="q">${wh ? esc(wh.name) : '<span class="small">—</span>'}</td>
   </tr>`;
