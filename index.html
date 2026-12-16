@@ -58,9 +58,11 @@
   }
   textarea { resize:vertical; }
   .field { margin-bottom:12px; }
-  .sup-pick { width:100%; min-width:0; }
-  .sup-list { display:none; margin-top:4px; max-height:236px; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; background:#fff; border:1px solid var(--border); border-radius:10px; }
+  .sup-pick { position:relative; width:100%; min-width:0; }
+  .sup-list { display:none; position:absolute; left:0; right:0; top:calc(100% + 4px); z-index:1; box-shadow:0 8px 24px rgba(0,0,0,.18); max-height:236px; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; background:#fff; border:1px solid var(--border); border-radius:10px; }
   .sup-pick.open .sup-list { display:block; }
+  /* The list floats over what's below; this spare room at the very bottom lets the last row's list scroll clear of the nav bar. */
+  .main:has(.sup-pick.open), .modal-body:has(.sup-pick.open) { padding-bottom:270px; }
   .sup-list button { display:block; width:100%; text-align:left; padding:11px 12px; font-size:15px; border-bottom:1px solid var(--tint); }
   .sup-list button.on { background:var(--green); color:var(--forest); font-weight:600; }
   .sup-list .none { padding:11px 12px; font-size:14px; color:var(--muted); }
@@ -6772,7 +6774,7 @@ function handleQuoteModalClick(btn) {
    BOOTSTRAP
    ============================================================ */
 // Must match CACHE_NAME in sw.js (bumped together on every change).
-const APP_VERSION = 'v93';
+const APP_VERSION = 'v94';
 
 /* Offline helper (service worker) + automatic updates. It was dropped by
    accident in July; without it the phone reloads from GitHub, which can serve
