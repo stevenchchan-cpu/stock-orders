@@ -58,6 +58,12 @@
   }
   textarea { resize:vertical; }
   .field { margin-bottom:12px; }
+  .sup-pick { width:100%; min-width:0; }
+  .sup-list { display:none; margin-top:4px; max-height:236px; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; background:#fff; border:1px solid var(--border); border-radius:10px; }
+  .sup-pick.open .sup-list { display:block; }
+  .sup-list button { display:block; width:100%; text-align:left; padding:11px 12px; font-size:15px; border-bottom:1px solid var(--tint); }
+  .sup-list button.on { background:var(--green); color:var(--forest); font-weight:600; }
+  .sup-list .none { padding:11px 12px; font-size:14px; color:var(--muted); }
   .field label { display:block; font-size:12px; font-weight:500; color:var(--muted); margin-bottom:4px; }
   .hint { font-size:12px; color:var(--faint); margin-top:-6px; margin-bottom:12px; }
   .warn-hint { font-size:12px; color:var(--amber-strong); margin-bottom:8px; }
@@ -635,6 +641,115 @@ function escapeHtml(str) {
 // Suppliers tab's own management list, which stays in your set order.
 function sortedSuppliers() {
   return [...state.suppliers].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'zh-Hant'));
+}
+
+/* ============================================================
+   SUPPLIER PICKER — type a few characters, tap a suggestion.
+   The chosen id sits in a hidden input carrying the same id/data attribute the
+   old dropdown had, and picking fires the same input/change events, so the
+   form and cart handlers don't need to know the difference.
+   ============================================================ */
+// blankLabel (optional): adds a "no supplier" choice at the top, e.g. "Not set" / "All suppliers".
+function supplierPickerHtml(attrs, currentId, blankLabel) {
+  const cur = state.suppliers.find((s) => s.id === currentId);
+  const name = cur ? cur.name : (blankLabel || '');
+  return `<div class="sup-pick"${blankLabel ? ` data-blank="${blankLabel}"` : ''}>
+      <input type="hidden" ${attrs} value="${escapeHtml(cur ? cur.id : '').replace(/"/g, '&quot;')}">
+      <input type="text" data-sup-search data-name="${escapeHtml(name).replace(/"/g, '&quot;')}" value="${escapeHtml(name).replace(/"/g, '&quot;')}"
+        placeholder="${state.suppliers.length ? 'Type to find a supplier' : 'Add a supplier first'}" ${state.suppliers.length ? '' : 'disabled'}
+        autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
+      <div class="sup-list"></div>
+    </div>`;
+}
+function supNorm(str) { return String(str || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ''); }
+// Names starting with what was typed come first, then names containing it.
+function supplierMatches(query) {
+  const q = supNorm(query);
+  const all = sortedSuppliers();
+  if (!q) return all;
+  const hits = all.filter((s) => supNorm(s.name).includes(q));
+  return [...hits.filter((s) => supNorm(s.name).startsWith(q)), ...hits.filter((s) => !supNorm(s.name).startsWith(q))];
+}
+function fillSupplierList(pick) {
+  const currentId = pick.querySelector('input[type=hidden]').value;
+  const hits = supplierMatches(pick.querySelector('[data-sup-search]').value);
+  const list = pick.querySelector('.sup-list');
+  const blank = pick.dataset.blank && !pick.querySelector('[data-sup-search]').value.trim()
+    ? `<button type="button" data-sup-choose="" class="${currentId ? '' : 'on'}">${escapeHtml(pick.dataset.blank)}</button>` : '';
+  list.innerHTML = hits.length
+    ? blank + hits.map((s) => `<button type="button" data-sup-choose="${s.id}" class="${s.id === currentId ? 'on' : ''}">${escapeHtml(s.name)}</button>`).join('')
+    : '<div class="none">No supplier matches</div>';
+  list.scrollTop = 0;
+}
+function openSupplierPicker(pick) {
+  if (pick.classList.contains('open')) return;
+  const box = pick.querySelector('[data-sup-search]');
+  pick.classList.add('open');
+  if (box.dataset.name) box.placeholder = box.dataset.name; // current one stays visible in grey
+  box.value = '';
+  fillSupplierList(pick);
+  // Once the keyboard is up, bring the box to the top so the list isn't behind it.
+  setTimeout(() => {
+    if (!pick.isConnected || !pick.classList.contains('open')) return;
+    const bar = pick.closest('.modal-page') ? document.querySelector('.modal-head') : document.querySelector('.header');
+    pick.style.scrollMarginTop = ((bar ? bar.offsetHeight : 0) + 30) + 'px';
+    pick.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, 300);
+}
+function closeSupplierPicker(pick) {
+  const box = pick.querySelector('[data-sup-search]');
+  pick.classList.remove('open');
+  box.value = box.dataset.name;
+  box.blur();
+}
+function chooseSupplier(pick, id) {
+  const hidden = pick.querySelector('input[type=hidden]');
+  if (hidden.value === id) { // same supplier: nothing to change (and a cart line keeps its batch)
+    closeSupplierPicker(pick);
+    if (hidden.dataset.setSupplier) { state.editingSupplierFor = null; renderTab(); }
+    return;
+  }
+  const s = id ? state.suppliers.find((x) => x.id === id) : { name: pick.dataset.blank };
+  if (!s || !s.name) return;
+  hidden.value = id;
+  pick.querySelector('[data-sup-search]').dataset.name = s.name;
+  closeSupplierPicker(pick);
+  hidden.dispatchEvent(new Event('input', { bubbles: true }));
+  hidden.dispatchEvent(new Event('change', { bubbles: true }));
+}
+function initSupplierPickers() {
+  document.addEventListener('focusin', (e) => { if (e.target.matches('[data-sup-search]')) openSupplierPicker(e.target.closest('.sup-pick')); });
+  document.addEventListener('input', (e) => {
+    if (!e.target.matches('[data-sup-search]')) return;
+    const pick = e.target.closest('.sup-pick');
+    pick.classList.add('open');
+    fillSupplierList(pick);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (!e.target.matches || !e.target.matches('[data-sup-search]') || e.key !== 'Enter') return;
+    if (e.isComposing || e.keyCode === 229) return; // still choosing a Chinese character
+    e.preventDefault();
+    const hits = e.target.value.trim() ? supplierMatches(e.target.value) : [];
+    if (hits.length) chooseSupplier(e.target.closest('.sup-pick'), hits[0].id);
+    else if (!e.target.value.trim()) closeSupplierPicker(e.target.closest('.sup-pick'));
+  });
+  // Runs before the app's own tap handlers.
+  document.addEventListener('click', (e) => {
+    const opt = e.target.closest('[data-sup-choose]');
+    if (opt) { e.stopPropagation(); chooseSupplier(opt.closest('.sup-pick'), opt.dataset.supChoose); return; }
+    const inside = e.target.closest('.sup-pick');
+    if (inside && e.target.matches('[data-sup-search]')) openSupplierPicker(inside); // tapping again after a close
+    document.querySelectorAll('.sup-pick.open').forEach((pick) => {
+      if (pick === inside) return;
+      // Typed something but never tapped a name: don't quietly save the old supplier.
+      if (pick.querySelector('[data-sup-search]').value.trim() && e.target.closest('[data-save-item], [data-save-shipment]')) {
+        e.stopPropagation();
+        showToast('Tap a supplier from the list first');
+        return;
+      }
+      closeSupplierPicker(pick);
+    });
+  }, true);
 }
 
 /* ============================================================
@@ -2247,6 +2362,9 @@ function renderTabToolbar() {
 
 function renderTab() {
   const main = document.getElementById('mainContent');
+  // A background sync can redraw the cart mid-typing: carry the supplier search over.
+  const openPick = main.querySelector('.sup-pick.open');
+  const typed = openPick && { id: openPick.querySelector('input[type=hidden]').dataset.setSupplier || openPick.querySelector('input[type=hidden]').id, text: openPick.querySelector('[data-sup-search]').value };
   document.getElementById('pageTitle').textContent = TABS.find((t) => t.key === state.tab).title;
   document.getElementById('tabToolbar').innerHTML = renderTabToolbar();
   if (state.tab === 'quote' && state.items.length) syncQuoteLines();
@@ -2259,6 +2377,11 @@ function renderTab() {
   else if (state.tab === 'suppliers') main.innerHTML = renderSuppliersTab();
   renderNav(); // badge count may have changed
   wireTabEvents();
+  if (typed && typed.id) {
+    const hid = [...main.querySelectorAll('.sup-pick input[type=hidden]')].find((h) => (h.dataset.setSupplier || h.id) === typed.id);
+    const box = hid && hid.closest('.sup-pick').querySelector('[data-sup-search]');
+    if (box) { box.focus(); openSupplierPicker(box.closest('.sup-pick')); box.value = typed.text; fillSupplierList(box.closest('.sup-pick')); }
+  }
 }
 
 
@@ -2398,12 +2521,12 @@ function renderOrdersTab() {
 
         <p class="text-xs faint mb2">${orderingForToday ? 'Numbers = incoming today, incoming after today' : `Numbers = total incoming so far, incoming on ${formatDateLabel(state.orderDate)}, incoming after`}</p>
 
-        <div class="row wrap gap2 mb2">
+        <div class="row wrap gap2 mb2" style="align-items:flex-start;">
           ${activeFilterFields.length > 1 ? `
             <select id="filterFieldSelect" style="width:auto;font-size:13px;padding:6px 8px;">
               ${activeFilterFields.map((f) => `<option value="${f.key}" ${f.key === (activeFilterDef && activeFilterDef.key) ? 'selected' : ''}>Filter by: ${f.label}</option>`).join('')}
             </select>` : ''}
-          ${activeFilterDef ? `
+          ${activeFilterDef && activeFilterDef.key === 'supplier' ? `<div class="flex1" style="min-width:150px;">${supplierPickerHtml('id="filterValueSelect"', state.filterValue, 'All suppliers')}</div>` : activeFilterDef ? `
             <select id="filterValueSelect" style="width:auto;font-size:13px;padding:6px 8px;">
               <option value="">All ${activeFilterDef.label.toLowerCase()}s</option>
               ${activeFilterDef.getOptions(state.items, state.suppliers, state.warehouses).map((o) => `<option value="${escapeHtml(o.value)}" ${o.value === state.filterValue ? 'selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}
@@ -2641,9 +2764,7 @@ function renderCartLineRow(l, supplierIdForCard, dateStr) {
         </div>` : ''}
       ${isEditingSupplier ? `
         <div class="mt1" style="display:flex;">
-          <select data-set-supplier="${l.id}" style="font-size:13px;padding:6px 8px;">
-            ${sortedSuppliers().map((s) => `<option value="${s.id}" ${s.id === (l.supplierOverride || l.item.supplierId) ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('')}
-          </select>
+          ${supplierPickerHtml(`data-set-supplier="${l.id}"`, l.supplierOverride || l.item.supplierId)}
         </div>` : ''}
     </div>`;
 }
@@ -3503,10 +3624,7 @@ function renderShipmentForm(m) {
     ${item ? `<p class="text-xs faint mb2">${escapeHtml(item.name)}</p>` : ''}
     ${fieldHtml('Header (optional)', `<input type="text" id="f_header" value="${escapeHtml(d.header)}" placeholder="e.g. Mataboi 6月到">`)}
     <p class="hint">A short label to help you recognize this batch at a glance — whatever's useful to you.</p>
-    ${fieldHtml('Supplier', `<select id="f_supplierId">
-        <option value="">Not set</option>
-        ${sortedSuppliers().map((s) => `<option value="${s.id}" ${s.id === d.supplierId ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('')}
-      </select>`)}
+    ${fieldHtml('Supplier', supplierPickerHtml('id="f_supplierId"', d.supplierId, 'Not set'))}
     ${fieldHtml('Warehouse', `<select id="f_warehouseId">
         <option value="">Not set</option>
         ${state.warehouses.map((w) => `<option value="${w.id}" ${w.id === d.warehouseId ? 'selected' : ''}>${escapeHtml(w.name)}</option>`).join('')}
@@ -4492,7 +4610,7 @@ function renderItemForm(m) {
     ${insertAfterItem ? `<p class="text-xs" style="background:var(--tint);color:var(--muted);padding:6px 8px;border-radius:8px;margin-bottom:12px;">Will be inserted right after "${escapeHtml(insertAfterItem.name)}"</p>` : ''}
     ${fieldHtml('Item name', `<input type="text" id="f_name" value="${escapeHtml(d.name)}" placeholder="e.g. Tomatoes">`)}
     ${fieldHtml('Item code (optional)', `<input type="text" id="f_itemCode" value="${escapeHtml(d.itemCode)}" placeholder="e.g. BF-STRIP-01">`)}
-    ${fieldHtml('Supplier', `<select id="f_supplierId">${state.suppliers.length === 0 ? '<option value="">Add a supplier first</option>' : ''}${sortedSuppliers().map((s) => `<option value="${s.id}" ${s.id === d.supplierId ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('')}</select>`)}
+    ${fieldHtml('Supplier', supplierPickerHtml('id="f_supplierId"', d.supplierId))}
     ${fieldHtml('Pickup warehouse', `<select id="f_defaultWarehouseId">
         <option value="">${supplierDefaultWarehouse ? `Use supplier default (${escapeHtml(supplierDefaultWarehouse.name)})` : 'Varies by order'}</option>
         ${state.warehouses.map((w) => `<option value="${w.id}" ${w.id === d.defaultWarehouseId ? 'selected' : ''}>${escapeHtml(w.name)}</option>`).join('')}
@@ -5052,6 +5170,7 @@ function initEventListeners() {
   const toolbar = document.getElementById('tabToolbar');
   const modalRoot = document.getElementById('modalRoot');
 
+  initSupplierPickers();
   main.addEventListener('click', onMainClick);
   main.addEventListener('input', onMainInput);
   main.addEventListener('change', onMainChange);
@@ -5140,7 +5259,7 @@ function onMainClick(e) {
   if (btn.dataset.toggleWarehouse) { toggleCartWarehouse(btn.dataset.toggleWarehouse); renderTab(); return; }
   if (btn.hasAttribute('data-scroll-to-missing-pickup')) { scrollToMissingPickup(); return; }
   if (btn.dataset.editPickup) { state.editingPickupFor = state.editingPickupFor === btn.dataset.editPickup ? null : btn.dataset.editPickup; state.editingSupplierFor = null; renderTab(); return; }
-  if (btn.dataset.editSupplier) { state.editingSupplierFor = state.editingSupplierFor === btn.dataset.editSupplier ? null : btn.dataset.editSupplier; state.editingPickupFor = null; renderTab(); return; }
+  if (btn.dataset.editSupplier) { state.editingSupplierFor = state.editingSupplierFor === btn.dataset.editSupplier ? null : btn.dataset.editSupplier; state.editingPickupFor = null; renderTab(); const box = document.querySelector('#mainContent .sup-pick [data-sup-search]'); if (box) box.focus(); return; }
   if (btn.dataset.editSendAs) {
     const line = state.cart.find((c) => c.id === btn.dataset.editSendAs);
     if (line) openPopup({ type: 'sendAs', lineId: line.id, value: line.sendAs || '' });
@@ -6653,7 +6772,7 @@ function handleQuoteModalClick(btn) {
    BOOTSTRAP
    ============================================================ */
 // Must match CACHE_NAME in sw.js (bumped together on every change).
-const APP_VERSION = 'v92';
+const APP_VERSION = 'v93';
 
 /* Offline helper (service worker) + automatic updates. It was dropped by
    accident in July; without it the phone reloads from GitHub, which can serve
@@ -6665,7 +6784,7 @@ function setupServiceWorker() {
   let reloading = false;
   const reloadWhenFree = () => {
     if (reloading) return;
-    if (state.modal || state.popup) { setTimeout(reloadWhenFree, 2000); return; }
+    if (state.modal || state.popup || document.querySelector('.sup-pick.open')) { setTimeout(reloadWhenFree, 2000); return; }
     reloading = true;
     flushAllWrites();
     showToast('Updating to the latest version…');
