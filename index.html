@@ -2762,7 +2762,6 @@ function renderCartLineRow(l, supplierIdForCard, dateStr) {
         <div class="flex1">
           <button data-edit-cart-price="${l.id}" class="price-link" style="${renamed ? 'color:var(--ink);font-weight:600;' : 'color:var(--ink-soft);'}text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:3px;">${escapeHtml(sn.name)}</button><button data-edit-send-as="${l.id}" title="Name on WhatsApp" style="color:var(--faint);font-size:12px;padding:0 4px;">✎</button>
           ${renamed ? `<div class="text-xs faint">${sn.source === 'batch' ? 'from batch · ' : ''}庫存: ${escapeHtml(l.item.name)}</div>` : ''}
-          ${l.toOwnWarehouse ? `<span class="text-xs" style="margin-left:4px;font-weight:600;color:var(--amber-text);">(W)</span>` : ''}
           ${l.supplierOverride ? `<div class="text-xs" style="color:var(--amber-strong);">${l.shipmentId ? 'usual' : 'moved from'} ${escapeHtml((state.suppliers.find((s) => s.id === l.item.supplierId) || {}).name || 'original supplier')}</div>` : ''}
         </div>
         <div class="row shrink0" style="gap:6px;">
@@ -6797,7 +6796,7 @@ function handleQuoteModalClick(btn) {
    BOOTSTRAP
    ============================================================ */
 // Must match CACHE_NAME in sw.js (bumped together on every change).
-const APP_VERSION = 'v97';
+const APP_VERSION = 'v98';
 
 /* Offline helper (service worker) + automatic updates. It was dropped by
    accident in July; without it the phone reloads from GitHub, which can serve
