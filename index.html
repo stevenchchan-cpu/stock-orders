@@ -734,6 +734,14 @@ function setCartSupplierOverride(lineId, supplierId) {
 
     if (!item || supplierId === item.supplierId) delete next.supplierOverride;
     else next.supplierOverride = supplierId;
+    // Own stock has no purchase price; moving back to a real supplier pre-fills it again.
+    const wasOwn = isOwnStockSupplier(effectiveSupplierId(c, item)), nowOwn = isOwnStockSupplier(supplierId);
+    if (nowOwn) delete next.price;
+    else if (wasOwn) {
+      delete next.ownCost;
+      const qp = cartPrefillPrice(item);
+      if (qp > 0) next.price = qp; else delete next.price;
+    }
     return next;
   }));
 }
@@ -779,10 +787,88 @@ function lineSendName(l, item) {
   return { name: item ? item.name : '', source: 'item' };
 }
 
+/* ---- Internal supplier = our own stock (goods already bought and sent to our
+   warehouse). Ordering from one is NOT a purchase: it never feeds the item's
+   cost, quotes or purchase details. It shows the cost of the original order:
+   the latest one marked (W) for that item, dated on or before this order.
+   Sent lines keep it as origCost {price, from, date} (price 0 = no cost) and
+   carry no `price`. A cost typed by hand is typed:true (ownCost in the cart). ---- */
+function isOwnStockSupplier(supplierId) {
+  const s = supplierId && state.suppliers.find((x) => x.id === supplierId);
+  return !!(s && s.isInternalSupplier);
+}
+function linkedBatchPrice(l) {
+  const sh = l.shipmentId && state.shipments.find((s) => s.id === l.shipmentId);
+  return (sh && Number(sh.askingPrice)) || 0;
+}
+// What was really paid on a (W) line: the batch's price if it came from a
+// batch (the line's own price is only a pre-filled spot price there).
+function paidLineCost(l) {
+  return linkedBatchPrice(l) || Number(l.batchPrice) || Number(l.price) || 0;
+}
+// Newest (W) purchase per item, from the orders loaded. onOrBefore optional.
+function latestWCosts(onOrBefore, itemId) {
+  const best = new Map();
+  state.orders.forEach((o) => {
+    if (isOwnStockSupplier(o.supplierId)) return;
+    const date = orderDateStr(o);
+    if (onOrBefore && date > onOrBefore) return;
+    (o.items || []).forEach((l) => {
+      if (!l.toOwnWarehouse || (itemId && l.itemId !== itemId)) return;
+      const price = paidLineCost(l);
+      if (!(price > 0)) return;
+      const key = date + '|' + (o.placedAt || '');
+      const cur = best.get(l.itemId);
+      if (!cur || key >= cur.key) best.set(l.itemId, { key, price, from: o.supplierName || '', date, orderId: o.id });
+    });
+  });
+  return best;
+}
+function originalCost(itemId, onOrBefore) {
+  const found = latestWCosts(onOrBefore, itemId).get(itemId);
+  if (found) return { price: found.price, from: found.from, date: found.date };
+  // Copy kept on the item, for (W) orders too old to be loaded on the phone.
+  const it = state.items.find((i) => i.id === itemId);
+  const w = it && it.wCost;
+  return w && Number(w.price) > 0 && (!onOrBefore || w.date <= onOrBefore) ? { price: Number(w.price), from: w.from || '', date: w.date } : null;
+}
+// Keep the newest (W) cost on each item (also read by the data-entry page).
+// removedOrderId: that order was undone, so a copy taken from it is dropped.
+function rememberWCosts(removedOrderId) {
+  const best = latestWCosts();
+  let changed = false;
+  const items = state.items.map((it) => {
+    const old = it.wCost && it.wCost.orderId !== removedOrderId ? it.wCost : null;
+    const b = best.get(it.id);
+    const next = b && (!old || old.orderId === b.orderId || b.date >= old.date)
+      ? { price: b.price, from: b.from, date: b.date, orderId: b.orderId } : old;
+    if (JSON.stringify(next || null) === JSON.stringify(it.wCost || null)) return it;
+    changed = true;
+    const { wCost, ...rest } = it;
+    return next ? { ...rest, wCost: next } : rest;
+  });
+  if (changed) updateItems(items);
+}
+// The cost to show on a cart line / sent line of an internal supplier.
+function ownStockCost(l, onOrBefore) {
+  if (Number(l.ownCost) > 0) return { price: Number(l.ownCost), typed: true };
+  return l.origCost || originalCost(l.itemId, onOrBefore) || { price: 0 };
+}
+function ownCostNote(c) {
+  if (!(Number(c.price) > 0)) return '';
+  return c.typed ? 'typed' : `original cost${c.from ? ' · ' + c.from : ''}${c.date ? ' ' + shortDate(c.date) : ''}`;
+}
+// Cost shown on a sent line.
+function sentLineCost(o, l) {
+  return Number(isOwnStockSupplier(o.supplierId) ? ownStockCost(l, orderDateStr(o)).price : l.price) || 0;
+}
+const OWN_STOCK_TAG = '<span class="tag" style="background:var(--green);color:var(--forest);font-weight:600;font-family:Inter,sans-serif;">Own stock</span>';
+
 function sendSupplierOrder(group, dateStr, phone) {
   const { supplier, lines } = group;
   const expectedDate = dateStr || todayStr();
   const isAdditional = state.orders.some((o) => o.supplierId === supplier.id && o.expectedDate === expectedDate);
+  const ownStock = !!supplier.isInternalSupplier;
   const prefix = supplier.isInternalAccount ? supplier.name : undefined;
   const message = buildMessage(
     supplier.name,
@@ -810,7 +896,10 @@ function sendSupplierOrder(group, dateStr, phone) {
       pickupWarehouseId: l.pickupWarehouseId || '',
       ...(l.shipmentId ? { shipmentId: l.shipmentId } : {}),
       ...(l.spot ? { spot: true } : {}),
-      ...(Number(l.price) > 0 ? { price: Number(l.price) } : {}),
+      ...(ownStock ? { origCost: ownStockCost(l, expectedDate) } : {
+        ...(Number(l.price) > 0 ? { price: Number(l.price) } : {}),
+        ...(linkedBatchPrice(l) > 0 ? { batchPrice: linkedBatchPrice(l) } : {}),
+      }),
     })),
     placedAt: new Date().toISOString(),
     expectedDate,
@@ -818,7 +907,7 @@ function sendSupplierOrder(group, dateStr, phone) {
   };
   // Keep the latest price on the item too, so it outlives the order
   // (orders are cleared out after 90 days).
-  const priced = lines.filter((l) => Number(l.price) > 0);
+  const priced = ownStock ? [] : lines.filter((l) => Number(l.price) > 0);
   if (priced.length) {
     updateItems(state.items.map((it) => {
       const l = priced.filter((x) => x.itemId === it.id).pop();
@@ -830,6 +919,7 @@ function sendSupplierOrder(group, dateStr, phone) {
   // Undo can put it back exactly.
   newOrder.drawdowns = applyDrawdownsForOrder(newOrder);
   updateOrders([...state.orders, newOrder]);
+  rememberWCosts();
   updateCart(state.cart.filter((c) => !lines.some((l) => l.id === c.id)));
   renderTab();
 }
@@ -837,6 +927,7 @@ function sendSupplierOrder(group, dateStr, phone) {
 function cancelOrder(order) {
   revertDrawdownsForOrder(order); // put any Key SKU drawdowns back on their shipments
   updateOrders(state.orders.filter((o) => o.id !== order.id));
+  rememberWCosts(order.id);
   const restoredLines = order.items.map((line) => {
     const item = state.items.find((i) => i.id === line.itemId);
     const override = item && item.supplierId !== order.supplierId ? order.supplierId : undefined;
@@ -850,6 +941,7 @@ function cancelOrder(order) {
       ...(line.shipmentId ? { shipmentId: line.shipmentId } : {}),
       ...(line.spot ? { spot: true } : {}),
       ...(Number(line.price) > 0 ? { price: Number(line.price) } : {}),
+      ...(line.origCost && line.origCost.typed && Number(line.origCost.price) > 0 ? { ownCost: Number(line.origCost.price) } : {}),
       ...(line.sendAs ? { sendAs: line.sendAs } : {}),
     };
   });
@@ -870,6 +962,10 @@ function cancelOrder(order) {
    intact; only quantity ABOVE what the original batch can still hold spills
    to a fresh pick (same as a brand-new order would do for that excess). */
 function reviseOrderItems(orderId, nextItemsFn) {
+  reviseOrderItemsCore(orderId, nextItemsFn);
+  rememberWCosts(orderId); // a (W) line may have been removed
+}
+function reviseOrderItemsCore(orderId, nextItemsFn) {
   const order = state.orders.find((o) => o.id === orderId);
   if (!order) return;
 
@@ -1603,7 +1699,7 @@ async function cloudOlderPurchases(itemId) {
   const rows = [];
   snap.forEach((d) => {
     let o; try { o = JSON.parse(d.data().j); } catch (e) { return; }
-    if (!o || loaded.has(o.id)) return;
+    if (!o || loaded.has(o.id) || isOwnStockSupplier(o.supplierId)) return;
     (o.items || []).forEach((l) => {
       if (l.itemId === itemId && Number(l.price) > 0) {
         rows.push({ date: o.expectedDate || (o.placedAt || '').slice(0, 10), sortKey: o.placedAt || o.expectedDate || '',
@@ -1631,7 +1727,7 @@ function entryLineKeys(items) {
 function entrySnapOf(o) {
   const keys = entryLineKeys(o.items), m = {};
   (o.items || []).forEach((l, i) => {
-    m[keys[i]] = { o: Number(l.orderedQty != null ? l.orderedQty : l.qty) || 0, p: Number(l.price) || 0, n: l.name || '', k: l.pickupWarehouseId || '' };
+    m[keys[i]] = { o: Number(l.orderedQty != null ? l.orderedQty : l.qty) || 0, p: Number(l.origCost ? l.origCost.price : l.price) || 0, n: l.name || '', k: l.pickupWarehouseId || '' };
   });
   return m;
 }
@@ -1645,7 +1741,7 @@ function entryChangedSince(o, e) {
   const keys = entryLineKeys(o.items);
   (o.items || []).forEach((l, i) => {
     const sh = l.shipmentId && state.shipments.find((s) => s.id === l.shipmentId);
-    if (sh && Number(sh.askingPrice) > 0 && old[keys[i]]) old[keys[i]].p = now[keys[i]].p;
+    if (sh && !isOwnStockSupplier(o.supplierId) && Number(sh.askingPrice) > 0 && old[keys[i]]) old[keys[i]].p = now[keys[i]].p;
   });
   // pickup warehouse changes are information only
   return kb.some((k) => !old[k] || old[k].o !== now[k].o || old[k].p !== now[k].p || old[k].n !== now[k].n);
@@ -2488,7 +2584,7 @@ function renderSupplierCartCard(g) {
   return `
     <div class="card" data-supplier-card="${g.supplier.id}">
       <div class="row-between mb2">
-        <span class="font-display" style="font-weight:600;color:var(--ink);">${escapeHtml(g.supplier.name)}</span>
+        <span class="font-display" style="font-weight:600;color:var(--ink);">${escapeHtml(g.supplier.name)}${g.supplier.isInternalSupplier ? ' ' + OWN_STOCK_TAG : ''}</span>
         <button data-send-supplier="${g.supplier.id}" class="btn-sm btn-whatsapp" style="display:flex;align-items:center;gap:6px;">
           ${icon('send', 14, '#fff')} Send
         </button>
@@ -2499,12 +2595,14 @@ function renderSupplierCartCard(g) {
         ${isOverridden ? `<span class="text-xs" style="color:var(--amber-strong);">different from your usual date</span>` : ''}
       </div>
       <div style="display:flex;flex-direction:column;gap:6px;">
-        ${g.lines.map((l) => renderCartLineRow(l, g.supplier.id)).join('')}
+        ${g.lines.map((l) => renderCartLineRow(l, g.supplier.id, supplierDate)).join('')}
       </div>
     </div>`;
 }
 
-function renderCartLineRow(l, supplierIdForCard) {
+function renderCartLineRow(l, supplierIdForCard, dateStr) {
+  const own = isOwnStockSupplier(supplierIdForCard) ? ownStockCost(l, dateStr) : null;
+  const shownPrice = own ? Number(own.price) : Number(l.price);
   const pickupWh = l.pickupWarehouseId && state.warehouses.find((w) => w.id === l.pickupWarehouseId);
   const isEditingPickup = state.editingPickupFor === l.id;
   const isEditingSupplier = state.editingSupplierFor === l.id;
@@ -2532,7 +2630,8 @@ function renderCartLineRow(l, supplierIdForCard) {
           <button data-remove-line="${l.id}">${icon('x', 14, 'var(--faint)')}</button>
         </div>
       </div>
-          <div class="text-xs" style="display:flex;gap:4px;margin-top:1px;min-width:0;white-space:nowrap;"><span class="truncate" style="min-width:0;color:${pickupWh ? 'var(--muted)' : 'var(--amber-strong)'};">${pickupWh ? escapeHtml(pickupWh.name) : 'no pickup set'}</span><span class="faint">·</span><button data-edit-cart-price="${l.id}" class="price-link shrink0" style="${Number(l.price) > 0 ? 'color:var(--forest);font-weight:600;' : 'color:var(--faint);'}">${Number(l.price) > 0 ? fmtMoney(l.price) : '$ —'}</button>${cartBatchTag(l)}</div>
+          <div class="text-xs" style="display:flex;gap:4px;margin-top:1px;min-width:0;white-space:nowrap;"><span class="truncate" style="min-width:0;color:${pickupWh ? 'var(--muted)' : 'var(--amber-strong)'};">${pickupWh ? escapeHtml(pickupWh.name) : 'no pickup set'}</span><span class="faint">·</span><button data-edit-cart-price="${l.id}" class="price-link shrink0" style="${shownPrice > 0 ? 'color:var(--forest);font-weight:600;' : own ? 'color:var(--muted);font-weight:600;' : 'color:var(--faint);'}">${shownPrice > 0 ? fmtMoney(shownPrice) : own ? 'No cost' : '$ —'}</button>${cartBatchTag(l)}</div>
+          ${own ? `<div class="text-xs muted">${shownPrice > 0 ? escapeHtml(ownCostNote(own)) : 'no (W) order found'}</div>` : ''}
       ${isEditingPickup ? `
         <div class="mt1" style="display:flex;">
           <select data-set-pickup="${l.id}" style="font-size:13px;padding:6px 8px;">
@@ -2638,7 +2737,7 @@ function renderIncomingOrderCard(o, past = false) {
                 return `
                 <div class="card" data-cart-order data-haystack="${escapeHtml(haystack)}">
                   <div class="row-between">
-                    <div class="text-sm" style="font-weight:500;color:var(--ink);">${escapeHtml(o.supplierName)}${entryBadge(o)}</div>
+                    <div class="text-sm" style="font-weight:500;color:var(--ink);">${escapeHtml(o.supplierName)}${isOwnStockSupplier(o.supplierId) ? ' ' + OWN_STOCK_TAG : ''}${entryBadge(o)}</div>
                     <div class="row" style="gap:6px;">
                       <button data-revise-order="${o.id}" class="btn-sm" style="color:var(--amber-text);background:var(--amber-bg);">${isRevising ? 'Done' : 'Revise'}</button>
                       ${past ? '' : `<button data-undo-order="${o.id}" class="btn-sm" style="color:var(--red-text);background:var(--red-bg);">Undo</button>`}
@@ -2646,7 +2745,7 @@ function renderIncomingOrderCard(o, past = false) {
                   </div>
                   <div class="text-xs muted mb1">Ordered ${new Date(o.placedAt).toLocaleDateString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</div>
                   ${!isRevising ? `
-                  <div class="text-xs muted">${o.items.map((l, idx) => `<button data-edit-order-price="${o.id}:${idx}" class="price-link" style="color:var(--ink-soft);text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:3px;">${escapeHtml(l.name)}</button> x${l.qty}${l.orderedQty != null && l.orderedQty !== l.qty ? ` <span style="color:var(--amber-text);">(received, ordered ${l.orderedQty})</span>` : ''}${l.toOwnWarehouse ? ' (W)' : ''}${Number(l.price) > 0 ? ` <span style="color:var(--forest);font-weight:600;">${fmtMoney(Number(l.price))}</span>` : ''}`).join(', ')}</div>
+                  <div class="text-xs muted">${o.items.map((l, idx) => `<button data-edit-order-price="${o.id}:${idx}" class="price-link" style="color:var(--ink-soft);text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:3px;">${escapeHtml(l.name)}</button> x${l.qty}${l.orderedQty != null && l.orderedQty !== l.qty ? ` <span style="color:var(--amber-text);">(received, ordered ${l.orderedQty})</span>` : ''}${l.toOwnWarehouse ? ' (W)' : ''}${sentLineCost(o, l) > 0 ? ` <span style="color:var(--forest);font-weight:600;">${fmtMoney(sentLineCost(o, l))}</span>` : ''}`).join(', ')}</div>
                   ` : `
                   <div style="display:flex;flex-direction:column;gap:10px;margin-top:4px;">
                     ${o.items.map((l, idx) => {
@@ -3610,7 +3709,7 @@ function newCartLine(item, qty, shipmentId) {
     if (wh) line.pickupWarehouseId = wh;
     if (item.keySku) line.spot = true;
   }
-  const qp = cartPrefillPrice(item);
+  const qp = isOwnStockSupplier(effectiveSupplierId(line, item)) ? 0 : cartPrefillPrice(item);
   if (qp > 0) line.price = qp;
   return line;
 }
@@ -3883,6 +3982,7 @@ function weightedAvgCost(item) {
 function orderPurchasesForItem(itemId) {
   const rows = [];
   state.orders.forEach((o) => {
+    if (isOwnStockSupplier(o.supplierId)) return; // our own stock: already counted when it was bought
     (o.items || []).forEach((l) => {
       if (l.itemId === itemId && Number(l.price) > 0) {
         rows.push({ date: o.expectedDate || (o.placedAt || '').slice(0, 10), placedAt: o.placedAt || '', supplierName: o.supplierName || '', qty: l.qty, price: Number(l.price) });
@@ -3901,7 +4001,7 @@ function latestCost(item, withBatch = true) {
   if (q && (!rows.length || (q.at || '') > (rows[0].placedAt || ''))) return { price: Number(q.price), date: q.date || '', quote: true };
   let last = null;
   if (rows.length) last = { price: rows[0].price, date: rows[0].date };
-  else if (item.lastCost && Number(item.lastCost.price) > 0) last = { price: Number(item.lastCost.price), date: item.lastCost.date || '' };
+  else if (item.lastCost && Number(item.lastCost.price) > 0 && !isOwnStockSupplier(item.lastCost.supplierId)) last = { price: Number(item.lastCost.price), date: item.lastCost.date || '' };
   // Cost of the last finished batch, if it's newer than the last cart price.
   const b = item.lastBatchCost;
   if (withBatch && b && Number(b.price) > 0 && (!last || (b.date || '') > (last.date || ''))) return { price: Number(b.price), date: b.date || '', batch: true };
@@ -4478,14 +4578,14 @@ function renderSupplierForm(m) {
     <p class="hint">If this supplier always drops stock at the same warehouse, set it here — it'll auto-fill when you add their items to your cart. Leave as "Varies" if it changes order to order.</p>
     <label class="row" style="gap:8px;margin-bottom:12px;cursor:pointer;">
       <input type="checkbox" id="f_isInternalAccount" ${d.isInternalAccount ? 'checked' : ''}>
-      <span class="text-sm">This is an internal account, not an outside supplier</span>
+      <span class="text-sm">Outside warehouse, goods on our account</span>
     </label>
-    <p class="hint">For accounts like your own warehouse or company-held stock at a location. Messages get prefixed with the supplier's name so whoever receives it knows which account it's for.</p>
+    <p class="hint">The goods are in an outside warehouse, but under our company's account instead of the supplier's. For example, stock transferred to our account there after the rent-free period ended. WhatsApp messages start with this name so the warehouse knows which account it is.</p>
     <label class="row" style="gap:8px;margin-bottom:12px;cursor:pointer;">
       <input type="checkbox" id="f_isInternalSupplier" ${d.isInternalSupplier ? 'checked' : ''}>
-      <span class="text-sm">Internal supplier — don't count in daily average</span>
+      <span class="text-sm">Internal supplier: our own stock, no new cost</span>
     </label>
-    <p class="hint">Orders from this supplier are left out of the 60-day average daily usage. Leave unticked for internal accounts holding leftover goods transferred to you — those still count.</p>
+    <p class="hint">For goods you already bought and sent to our own warehouse (W). Orders here are not a new purchase: they show the cost from the latest (W) order, or no cost. They are also left out of the average daily usage. Leave unticked for goods on our account at an outside warehouse.</p>
     <div class="row gap2 mt2">
       <button data-close-modal class="btn" style="background:var(--tint);color:var(--muted);width:auto;padding:10px 16px;">Cancel</button>
       <button data-save-supplier class="btn btn-primary flex1" ${!canSave ? 'disabled' : ''}>Save</button>
@@ -4679,7 +4779,9 @@ function renderPricePad(p) {
   const line = p.itemId ? { itemId: p.itemId } : p.orderId ? orderLineAt(p.orderId, p.idx) : state.cart.find((c) => c.id === p.lineId);
   const item = line && state.items.find((i) => i.id === line.itemId);
   if (!line || !item) return '';
-  const hint = displayCost(item);
+  const padOrder = p.orderId && state.orders.find((o) => o.id === p.orderId);
+  const ownPad = !p.itemId && isOwnStockSupplier(padOrder ? padOrder.supplierId : effectiveSupplierId(line, item));
+  const hint = ownPad ? null : displayCost(item);
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'back'];
   return `
     <div class="popup-backdrop" data-popup-backdrop>
@@ -4687,7 +4789,7 @@ function renderPricePad(p) {
         <div class="row-between mb2">
           <div class="flex1">
             <div class="text-sm truncate" style="font-weight:600;">${escapeHtml(item.name)}</div>
-            <div class="text-xs muted">${p.itemId ? 'Quoted price' : 'Cost'} per unit${hint ? ` · ${hint.kind === 'avg' ? 'avg' : 'last'} ${fmtMoney(hint.price)}` : ''}</div>
+            <div class="text-xs muted">${p.itemId ? 'Quoted price' : ownPad ? 'Own stock: original cost' : 'Cost'} per unit${hint ? ` · ${hint.kind === 'avg' ? 'avg' : 'last'} ${fmtMoney(hint.price)}` : ''}</div>
           </div>
           <button data-close-popup class="modal-close">${icon('x', 18, 'var(--muted)')}</button>
         </div>
@@ -4753,6 +4855,14 @@ function setOrderLinePrice(orderId, idx, price) {
   const order = state.orders.find((o) => o.id === orderId);
   if (!order || !order.items[idx]) return;
   const itemId = order.items[idx].itemId;
+  if (isOwnStockSupplier(order.supplierId)) { // own stock: only this line's shown cost changes
+    updateOrders(state.orders.map((o) => (o.id !== orderId ? o : { ...o, items: o.items.map((l, i) => {
+      if (i !== idx) return l;
+      const { price: _drop, ...rest } = l;
+      return { ...rest, origCost: price > 0 ? { price, typed: true } : { price: 0 } };
+    }) })));
+    return;
+  }
   const oldPrice = Number(order.items[idx].price) || 0;
   updateOrders(state.orders.map((o) => {
     if (o.id !== orderId) return o;
@@ -4764,6 +4874,7 @@ function setOrderLinePrice(orderId, idx, price) {
     });
     return { ...o, items };
   }));
+  rememberWCosts();
   const newest = orderPurchasesForItem(itemId)[0];
   if (newest) {
     updateItems(state.items.map((it) => (it.id === itemId
@@ -4781,7 +4892,8 @@ function setCartPrice(lineId, price) {
   updateCart(state.cart.map((c) => {
     if (c.id !== lineId) return c;
     const next = { ...c };
-    if (price > 0) next.price = price; else delete next.price;
+    const key = isOwnStockSupplier(effectiveSupplierId(c, state.items.find((i) => i.id === c.itemId))) ? 'ownCost' : 'price';
+    if (price > 0) next[key] = price; else delete next[key];
     return next;
   }));
 }
@@ -4811,7 +4923,7 @@ function renderPurchaseDetails(p) {
           </tr>`).join('')}</tbody>
       </table>
       ${olderCtl}
-      <p class="hint" style="margin-top:10px;">Latest 10. Orders show the price typed in the cart when sent. "In stock" rows are landed shipments from Runway: quantity not yet drawn down by orders, and cost including $0.50 per month past rent-free.</p>`
+      <p class="hint" style="margin-top:10px;">Latest 10. Orders show the price typed in the cart when sent. Orders from our own stock (internal supplier) aren't listed. "In stock" rows are landed shipments from Runway: quantity not yet drawn down by orders, and cost including $0.50 per month past rent-free.</p>`
     : `<p class="text-sm muted" style="padding:12px 0;">No purchase prices in the last 90 days. Tap an item's name in the Cart to enter its price before sending.</p>${olderCtl}`;
   return `
     <div class="popup-backdrop" data-popup-backdrop>
@@ -5015,12 +5127,14 @@ function onMainClick(e) {
     const [orderId, idxStr] = btn.dataset.editOrderPrice.split(':');
     const idx = Number(idxStr);
     const line = orderLineAt(orderId, idx);
-    if (line) openPopup({ type: 'pricePad', orderId, idx, value: Number(line.price) > 0 ? String(line.price) : '' });
+    if (line) openPopup({ type: 'pricePad', orderId, idx, value: (() => { const v = sentLineCost(state.orders.find((o) => o.id === orderId), line); return v > 0 ? String(v) : ''; })() });
     return;
   }
   if (btn.dataset.editCartPrice) {
     const line = state.cart.find((c) => c.id === btn.dataset.editCartPrice);
-    if (line) openPopup({ type: 'pricePad', lineId: line.id, value: Number(line.price) > 0 ? String(line.price) : '' });
+    const own = line && isOwnStockSupplier(effectiveSupplierId(line, state.items.find((i) => i.id === line.itemId)));
+    const v = line && Number(own ? line.ownCost : line.price);
+    if (line) openPopup({ type: 'pricePad', lineId: line.id, value: v > 0 ? String(v) : '' });
     return;
   }
   if (btn.dataset.toggleWarehouse) { toggleCartWarehouse(btn.dataset.toggleWarehouse); renderTab(); return; }
@@ -6539,7 +6653,7 @@ function handleQuoteModalClick(btn) {
    BOOTSTRAP
    ============================================================ */
 // Must match CACHE_NAME in sw.js (bumped together on every change).
-const APP_VERSION = 'v91';
+const APP_VERSION = 'v92';
 
 /* Offline helper (service worker) + automatic updates. It was dropped by
    accident in July; without it the phone reloads from GitHub, which can serve

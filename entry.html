@@ -190,10 +190,11 @@ function lineKeys(items) {
     return seen[base] > 1 ? base + '#' + seen[base] : base;
   });
 }
+const linePaid = (l) => Number(l.origCost ? l.origCost.price : l.price) || 0;
 const ordered = (l) => (l.orderedQty != null ? l.orderedQty : l.qty);
 function snapOf(o) {
   const keys = lineKeys(o.items), m = {};
-  (o.items || []).forEach((l, i) => { m[keys[i]] = { o: Number(ordered(l)) || 0, p: Number(l.price) || 0, n: l.name || '', k: l.pickupWarehouseId || '' }; });
+  (o.items || []).forEach((l, i) => { m[keys[i]] = { o: Number(ordered(l)) || 0, p: linePaid(l), n: l.name || '', k: l.pickupWarehouseId || '' }; });
   return m;
 }
 // What changed since it was marked entered (received quantities don't count).
@@ -203,7 +204,7 @@ function diffSince(o, e) {
   const now = snapOf(o), changed = {}, removed = [];
   // Lines priced from their batch don't show the line price, so ignore changes to it.
   const keys = lineKeys(o.items);
-  (o.items || []).forEach((l, i) => { if (old[keys[i]] && batchPrice(l)) old[keys[i]].p = now[keys[i]].p; });
+  (o.items || []).forEach((l, i) => { if (old[keys[i]] && !isOwnStock(o) && batchPrice(l)) old[keys[i]].p = now[keys[i]].p; });
   Object.keys(now).forEach((k) => {
     const a = old[k], b = now[k];
     if (!a) changed[k] = { added: true };
@@ -352,7 +353,22 @@ function batchPrice(l) {
   const sh = l.shipmentId && S.shipments.get(String(l.shipmentId));
   return sh && Number(sh.askingPrice) > 0 ? Number(sh.askingPrice) : 0;
 }
-function linePrice(l) {
+// Internal supplier = our own stock: no new cost. Show the cost of the original
+// (W) order, saved on the line when sent; older orders use the copy on the item.
+function isOwnStock(o) {
+  const s = S.suppliers.get(String(o.supplierId));
+  return !!(s && s.isInternalSupplier);
+}
+function ownCost(o, l) {
+  if (l.origCost) return Number(l.origCost.price) > 0 ? l.origCost : null;
+  const it = S.items.get(String(l.itemId)), w = it && it.wCost;
+  return w && Number(w.price) > 0 && w.date <= orderDay(o) ? w : null;
+}
+function linePrice(o, l) {
+  if (isOwnStock(o)) {
+    const c = ownCost(o, l);
+    return c ? { v: Number(c.price), own: true, note: c.typed ? 'own stock' : `original cost${c.from ? ', ' + c.from : ''}${c.date ? ' ' + dm(c.date) : ''}` } : null;
+  }
   const bp = batchPrice(l);
   if (bp) return { v: bp, batch: true };
   return Number(l.price) > 0 ? { v: Number(l.price), batch: false } : null;
@@ -371,7 +387,7 @@ function lineRow(o, l, key, e, diff, cancelled) {
     <td>${batchText(l)}</td>
     <td class="num q">${ordCell}<span class="small u"> ${esc(l.unit || '')}</span></td>
     <td class="num q">${cancelled ? '' : `<input class="rcv${short ? ' short' : ''}" data-rcv="${esc(o.id)}" data-key="${esc(key)}" value="${esc(rec)}" placeholder="${ord}" inputmode="decimal">`}</td>
-    <td class="num q">${ch && ch.was && ch.was.p !== (Number(l.price) || 0) ? `<span class="was">${ch.was.p ? money(ch.was.p) : '—'}</span>` : ''}${(() => { const pr = linePrice(l); return !pr ? '<span class="small">—</span>' : pr.batch ? `<span title="Batch price">${money(pr.v)}</span>` : money(pr.v); })()}</td>
+    <td class="num q">${ch && ch.was && ch.was.p !== linePaid(l) ? `<span class="was">${ch.was.p ? money(ch.was.p) : '—'}</span>` : ''}${(() => { const pr = linePrice(o, l); return !pr ? `<span class="small">${isOwnStock(o) ? 'No cost' : '—'}</span>` : pr.own ? `${money(pr.v)}<div class="small" style="font-size:11px;color:var(--muted);font-family:inherit;">${esc(pr.note)}</div>` : pr.batch ? `<span title="Batch price">${money(pr.v)}</span>` : money(pr.v); })()}</td>
     <td class="q">${l.toOwnWarehouse ? '<span class="to to-w" title="Company warehouse">倉</span>' : '<span class="to to-s" title="Shop">舖</span>'}</td>
     <td class="q">${wh ? esc(wh.name) : '<span class="small">—</span>'}</td>
   </tr>`;
@@ -404,7 +420,7 @@ function card(o, st) {
     (o.items || []).forEach((l, i) => {
       const ch = diff.changed[keys[i]]; if (!ch) return;
       if (ch.added) { changeNotes.push(`${l.name}: added (${Number(ordered(l)) || 0})`); return; }
-      const bits = [], w = ch.was, ord = Number(ordered(l)) || 0, pr = Number(l.price) || 0;
+      const bits = [], w = ch.was, ord = Number(ordered(l)) || 0, pr = linePaid(l);
       if (w.o !== ord) bits.push(`qty ${w.o} → ${ord}`);
       if (w.p !== pr) bits.push(`price ${w.p ? money(w.p) : '—'} → ${pr ? money(pr) : '—'}`);
       if (w.n !== (l.name || '')) bits.push(`name was ${w.n}`);
@@ -415,7 +431,7 @@ function card(o, st) {
   const sd = sentDay(o);
   const sentLine = `Pickup <b>${esc(orderDay(o) === today() ? 'Today ' + dmy(orderDay(o)).split(' ')[1] : dmy(orderDay(o)))}</b> · sent ${sd !== today() ? esc(dmy(sd)) + ' ' : ''}${esc(hm(o.placedAt))}${sup && sup.isInternalAccount ? ' · own account' : ''}`;
   return `<div class="card ${st === 'changed' ? 'changed' : st === 'done' ? 'done' : ''}">
-    <div class="head"><span class="sup">${esc(o.supplierName || (sup && sup.name) || '')}</span>${badge}<span class="meta">${sentLine}</span><span class="sp"></span>${btns}</div>
+    <div class="head"><span class="sup">${esc(o.supplierName || (sup && sup.name) || '')}</span>${isOwnStock(o) ? '<span class="badge b-new">Own stock</span>' : ''}${badge}<span class="meta">${sentLine}</span><span class="sp"></span>${btns}</div>
     <div class="tw"><table>${HEAD}${rows}<tr class="tot"><td></td><td>${(o.items || []).length} line${(o.items || []).length === 1 ? '' : 's'}</td><td></td><td class="num">${ordSum}</td><td class="num">${anyRec ? recSum : ''}</td><td colspan="3"></td></tr></table></div>
     ${notes.length ? `<div class="foot warn">${notes.map(esc).join(' · ')}</div>` : ''}
     ${changeNotes.length ? `<div class="foot chg"><b>Changed since entered:</b> ${changeNotes.map(esc).join(' · ')}</div>` : ''}
@@ -571,7 +587,7 @@ function sheetData(ws) {
     const it = S.items.get(String(sh.itemId));
     if (!it) return;
     const left = Math.round(((Number(sh.quantity) || 0) - (Number(sh.drawnDown) || 0)) * 1000) / 1000;
-    const row = { kind: 'batch', name: String(sh.sendAs || '').trim() || it.name, unit: it.unit || '', left,
+    const row = { kind: 'batch', it, name: String(sh.sendAs || '').trim() || it.name, unit: it.unit || '', left,
       wh: shipWh(sh, it), price: Number(sh.askingPrice) > 0 ? Number(sh.askingPrice) : null, rf: sh.rentFreeDeadline || '',
       q: {}, keep: false, sid: String(sh.id) };
     byShip.set(String(sh.id), row);
@@ -591,7 +607,7 @@ function sheetData(ws) {
           row.n++;
           row.name = l.name || it.name;
           if (l.pickupWarehouseId) row.wh = String(l.pickupWarehouseId);
-          if (Number(l.price) > 0) row.price = Number(l.price);
+          if (!isOwnStock(o) && Number(l.price) > 0) row.price = Number(l.price);
         } else if (!row.name) row.name = l.name || it.name;
       }
       if (di >= 0) { row.q[di] = Math.round(((row.q[di] || 0) + (Number(l.qty) || 0)) * 1000) / 1000; row.keep = true; }
@@ -617,9 +633,14 @@ function sheetData(ws) {
     const sup = S.suppliers.get(g.id);
     const defWh = sup && sup.defaultWarehouseId ? String(sup.defaultWarehouseId) : '';
     const spot = [...g.spot.values()].filter((r) => r.keep || (r.n > 0 && !r.it.inactive));
+    // Own stock shows the original (W) cost, not a purchase price.
+    const ownSup = !!(sup && sup.isInternalSupplier);
+    const wPrice = (it) => (it && it.wCost && Number(it.wCost.price) > 0 ? Number(it.wCost.price) : null);
+    if (ownSup) g.batch.forEach((r) => { r.price = wPrice(r.it) || r.price; });
     spot.forEach((r) => {
+      if (ownSup) r.price = wPrice(r.it);
       if (!r.wh) r.wh = String(r.it.defaultWarehouseId || defWh || '');
-      if (r.price == null && r.it.lastCost && Number(r.it.lastCost.price) > 0) r.price = Number(r.it.lastCost.price);
+      if (!ownSup && r.price == null && r.it.lastCost && !isOwnStock({ supplierId: r.it.lastCost.supplierId }) && Number(r.it.lastCost.price) > 0) r.price = Number(r.it.lastCost.price);
     });
     const rows = [
       ...g.batch.filter((r) => r.keep).sort((a, b) => (a.rf || '9999').localeCompare(b.rf || '9999') || zhSort(a.name, b.name)),
@@ -725,7 +746,7 @@ function copyText(o) {
     const wh = l.pickupWarehouseId && S.warehouses.get(String(l.pickupWarehouseId));
     const rec = e && e.received && e.received[keys[i]] != null ? e.received[keys[i]] : ordered(l);
     return [it && it.itemCode ? it.itemCode : '', l.name, sh ? sh.header || '' : (l.spot ? 'Spot' : ''), ordered(l), rec, l.unit || '',
-      linePrice(l) ? linePrice(l).v : '', l.toOwnWarehouse ? '倉' : '舖', wh ? wh.name : ''].join('\t');
+      linePrice(o, l) ? linePrice(o, l).v : '', l.toOwnWarehouse ? '倉' : '舖', wh ? wh.name : ''].join('\t');
   });
   return [`${o.supplierName}\tPickup ${orderDay(o)}`, 'Code\tItem\tBatch\tOrdered\tReceived\tUnit\tPrice\tGoes to\tPick up from', ...rows].join('\n');
 }
