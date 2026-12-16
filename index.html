@@ -61,6 +61,10 @@
   .sup-pick { position:relative; width:100%; min-width:0; }
   .sup-list { display:none; position:absolute; left:0; right:0; top:calc(100% + 4px); z-index:1; box-shadow:0 8px 24px rgba(0,0,0,.18); max-height:236px; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; background:#fff; border:1px solid var(--border); border-radius:10px; }
   .sup-pick.open .sup-list { display:block; }
+  /* Cart line + Orders filter: same small size as the dropdowns beside them. */
+  .sup-small { width:190px; max-width:100%; }
+  .sup-small input[type=text] { font-size:13px; padding:6px 8px; }
+  .sup-small .sup-list button, .sup-small .sup-list .none { font-size:14px; padding:9px 10px; }
   /* The list floats over what's below; this spare room at the very bottom lets the last row's list scroll clear of the nav bar. */
   .main:has(.sup-pick.open), .modal-body:has(.sup-pick.open) { padding-bottom:270px; }
   .sup-list button { display:block; width:100%; text-align:left; padding:11px 12px; font-size:15px; border-bottom:1px solid var(--tint); }
@@ -2528,7 +2532,7 @@ function renderOrdersTab() {
             <select id="filterFieldSelect" style="width:auto;font-size:13px;padding:6px 8px;">
               ${activeFilterFields.map((f) => `<option value="${f.key}" ${f.key === (activeFilterDef && activeFilterDef.key) ? 'selected' : ''}>Filter by: ${f.label}</option>`).join('')}
             </select>` : ''}
-          ${activeFilterDef && activeFilterDef.key === 'supplier' ? `<div class="flex1" style="min-width:150px;">${supplierPickerHtml('id="filterValueSelect"', state.filterValue, 'All suppliers')}</div>` : activeFilterDef ? `
+          ${activeFilterDef && activeFilterDef.key === 'supplier' ? `<div class="sup-small">${supplierPickerHtml('id="filterValueSelect"', state.filterValue, 'All suppliers')}</div>` : activeFilterDef ? `
             <select id="filterValueSelect" style="width:auto;font-size:13px;padding:6px 8px;">
               <option value="">All ${activeFilterDef.label.toLowerCase()}s</option>
               ${activeFilterDef.getOptions(state.items, state.suppliers, state.warehouses).map((o) => `<option value="${escapeHtml(o.value)}" ${o.value === state.filterValue ? 'selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}
@@ -2766,7 +2770,7 @@ function renderCartLineRow(l, supplierIdForCard, dateStr) {
         </div>` : ''}
       ${isEditingSupplier ? `
         <div class="mt1" style="display:flex;">
-          ${supplierPickerHtml(`data-set-supplier="${l.id}"`, l.supplierOverride || l.item.supplierId)}
+          <div class="sup-small">${supplierPickerHtml(`data-set-supplier="${l.id}"`, l.supplierOverride || l.item.supplierId)}</div>
         </div>` : ''}
     </div>`;
 }
@@ -6774,7 +6778,7 @@ function handleQuoteModalClick(btn) {
    BOOTSTRAP
    ============================================================ */
 // Must match CACHE_NAME in sw.js (bumped together on every change).
-const APP_VERSION = 'v94';
+const APP_VERSION = 'v95';
 
 /* Offline helper (service worker) + automatic updates. It was dropped by
    accident in July; without it the phone reloads from GitHub, which can serve
