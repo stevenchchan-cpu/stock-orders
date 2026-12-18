@@ -26,15 +26,32 @@
   a { color:inherit; }
   .hidden { display:none !important; }
 
-  .header { background:var(--forest); padding:20px 20px 14px; position:sticky; top:0; z-index:10; }
+  .header { background:var(--forest); padding:calc(12px + env(safe-area-inset-top)) 16px 10px; position:sticky; top:0; z-index:10; }
+  .header .eyebrow { display:none; }
   .header .eyebrow { font-size:11px; letter-spacing:.05em; text-transform:uppercase; color:var(--forest-light); }
   .header h1 { font-size:22px; font-weight:700; color:var(--cream); margin-bottom:12px; }
-  .header-row { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:12px; }
+  .header-row { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px; }
+  .header-row:last-child { margin-bottom:0; }
   .header-row h1 { margin-bottom:0; }
   .date-pill { position:relative; display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:999px; background:var(--cream); color:var(--forest); font-size:14px; font-weight:600; white-space:nowrap; }
   .date-pill input { position:absolute; inset:0; width:100%; height:100%; opacity:0; border:none; padding:0; margin:0; cursor:pointer; }
-  .tab-toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
-  .tab-toolbar input[type=search] { flex:1; min-width:120px; border:none; }
+  .tab-toolbar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .tab-toolbar select { width:auto; max-width:100%; height:30px; padding:0 24px 0 10px; border:none; border-radius:999px; font-size:12px; font-weight:600; color:var(--forest); background:rgba(255,255,255,.92) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2318443D' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 9px center; }
+  .tab-toolbar select.on { background-color:var(--ink); color:#fff; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23fff' stroke-width='1.6'/%3E%3C/svg%3E"); }
+  .tab-toolbar .sup-small { width:128px; }
+  .tab-toolbar .sup-small .sup-list { min-width:220px; }
+  .tab-toolbar .sup-small input[type=text] { height:30px; border:none; border-radius:999px; font-size:12px; font-weight:600; padding:0 12px; color:var(--forest); }
+  .tab-toolbar .segmented { border-color:rgba(255,255,255,.3); height:30px; }
+  .tab-toolbar .segmented button { color:var(--cream); padding:0 10px; }
+  .tab-toolbar .segmented button.active { background:var(--cream); color:var(--forest); }
+  .tb-toggle { height:30px; padding:0 10px; border-radius:999px; font-size:12px; font-weight:600; white-space:nowrap; background:rgba(255,255,255,.14); color:var(--cream); }
+  .tb-toggle.on { background:var(--ink); color:#fff; }
+  .tb-clear { height:30px; padding:0 8px; font-size:12px; font-weight:600; color:#F2C48D; }
+  .bottom-dock { position:fixed; left:0; right:0; bottom:0; z-index:20; }
+  .bottom-bar { background:var(--cream); border-top:1px solid var(--border); padding:8px 12px; display:flex; gap:8px; align-items:center; }
+  .bottom-bar input[type=search] { flex:1; min-width:0; height:44px; border:1.5px solid var(--forest); border-radius:12px; background:#fff; font-size:16px; }
+  .bottom-bar .add-all { height:44px; padding:0 14px; border-radius:12px; font-size:14px; font-weight:600; white-space:nowrap; display:flex; align-items:center; gap:6px; }
+  .bottom-dock.kb .nav { display:none; }
   .tab-toolbar .chip-btn { padding:6px 12px; border-radius:999px; font-size:12px; font-weight:600; white-space:nowrap; }
 
   .main { padding:16px; max-width:640px; margin:0 auto; }
@@ -87,7 +104,7 @@
   .empty .title { font-family:'Space Grotesk',sans-serif; font-weight:600; font-size:16px; margin-bottom:4px; }
   .empty .body { font-size:14px; color:var(--muted); margin-bottom:16px; }
 
-  .nav { position:fixed; bottom:0; left:0; right:0; background:#fff; border-top:1px solid var(--border); display:flex; justify-content:space-around; padding:8px 8px calc(8px + env(safe-area-inset-bottom)); z-index:20; }
+  .nav { position:relative; background:#fff; border-top:1px solid var(--border); display:flex; justify-content:space-around; padding:8px 8px calc(8px + env(safe-area-inset-bottom)); z-index:20; }
   .nav button { display:flex; flex-direction:column; align-items:center; gap:2px; padding:6px 16px; border-radius:12px; position:relative; }
   .nav button svg { width:22px; height:22px; stroke:var(--faint); }
   .nav button span { font-size:11px; font-weight:500; color:var(--faint); }
@@ -229,7 +246,10 @@
 
 <main class="main" id="mainContent"></main>
 
-<nav class="nav" id="bottomNav"></nav>
+<div class="bottom-dock" id="bottomDock">
+  <div id="bottomBar" class="bottom-bar" data-hide-when-empty></div>
+  <nav class="nav" id="bottomNav"></nav>
+</div>
 
 <div id="modalRoot"></div>
 <div id="popupRoot"></div>
@@ -2353,15 +2373,34 @@ function chip(active, label, attr) {
 // Pinned toolbar inside the sticky header — search + the one or two controls
 // worth reaching without scrolling, per tab. Filters that are a one-time
 // setup (warehouse, month) stay in the list below instead of up here.
+// Filters that stay pinned at the top of each tab (compact chips). The search
+// box and "Add all" sit in the bottom bar instead, within thumb reach.
+// Tabs whose filters are built inside their list drop them in these holders.
+let orderFiltersHtml = '', cartFiltersHtml = '', runwayFiltersHtml = '';
 function renderTabToolbar() {
+  if (state.tab === 'today') return orderFiltersHtml;
+  if (state.tab === 'cart') return cartFiltersHtml;
+  if (state.tab === 'runway') {
+    const anyKeySku = state.items.some((i) => i.keySku && !i.inactive);
+    if (!anyKeySku) return '';
+    return `
+      ${chip(state.runwayRisk === 'all', 'All', 'data-runway-risk="all"')}
+      ${chip(state.runwayRisk === 'gap', 'Stockout', 'data-runway-risk="gap"')}
+      ${chip(state.runwayRisk === 'rent', 'Rent', 'data-runway-risk="rent"')}
+      ${runwayFiltersHtml}`;
+  }
+  if (state.tab === 'quote') return renderQuoteToolbar();
+  return '';
+}
+
+function renderTabSearch() {
   if (state.tab === 'today') {
     if (state.suppliers.length === 0 || state.items.length === 0) return '';
-    const pendingEntryCount = Object.values(state.draftQty).filter((v) => parseFloat(v) > 0).length;
+    const n = Object.values(state.draftQty).filter((v) => parseFloat(v) > 0).length;
     return `
-      <input type="search" id="orderSearch" placeholder="Search items or item code…" value="${escapeHtml(state.search)}">
-      <button id="addAllBtn" data-add-all class="btn-sm" ${pendingEntryCount === 0 ? 'disabled' : ''}
-        style="display:flex;align-items:center;gap:6px;white-space:nowrap;background:${pendingEntryCount > 0 ? '#fff' : 'rgba(255,255,255,.3)'};color:${pendingEntryCount > 0 ? 'var(--forest)' : 'rgba(255,255,255,.6)'};">
-        ${icon('plus', 13, pendingEntryCount > 0 ? 'var(--forest)' : 'rgba(255,255,255,.6)')} <span id="addAllLabel">Add all${pendingEntryCount > 0 ? ` (${pendingEntryCount})` : ''}</span>
+      <input type="search" id="orderSearch" placeholder="Search items or code…" value="${escapeHtml(state.search)}">
+      <button id="addAllBtn" data-add-all class="add-all" ${n === 0 ? 'disabled' : ''} style="background:${n ? 'var(--forest)' : 'var(--border)'};color:${n ? '#fff' : 'var(--faint)'};">
+        ${icon('plus', 13, n ? '#fff' : 'var(--faint)')} <span id="addAllLabel">Add all${n ? ` (${n})` : ''}</span>
       </button>`;
   }
   if (state.tab === 'cart') {
@@ -2373,25 +2412,40 @@ function renderTabToolbar() {
     return `<input type="search" id="stockSearch" placeholder="Search items, code, supplier, or tag…" value="${escapeHtml(state.stockSearch)}">`;
   }
   if (state.tab === 'runway') {
-    const anyKeySku = state.items.some((i) => i.keySku && !i.inactive);
-    if (!anyKeySku) return '';
-    return `
-      <input type="search" id="runwaySearch" placeholder="Search item name or code…" value="${escapeHtml(state.runwaySearch)}">
-      ${chip(state.runwayRisk === 'all', 'All', 'data-runway-risk="all"')}
-      ${chip(state.runwayRisk === 'gap', 'Stockout', 'data-runway-risk="gap"')}
-      ${chip(state.runwayRisk === 'rent', 'Rent', 'data-runway-risk="rent"')}`;
+    if (!state.items.some((i) => i.keySku && !i.inactive)) return '';
+    return `<input type="search" id="runwaySearch" placeholder="Search item name or code…" value="${escapeHtml(state.runwaySearch)}">`;
   }
-  if (state.tab === 'quote') return renderQuoteToolbar();
+  if (state.tab === 'quote' && state.items.length) return `<input type="search" id="quoteSearch" placeholder="Search name or code…" value="${escapeHtml(state.quoteSearch)}">`;
   return '';
 }
+
+// Keeps the page's bottom padding equal to the bottom dock's height, and lifts
+// the dock above the iPhone keyboard while typing (the tab bar hides then).
+function fitBottomDock() {
+  const dock = document.getElementById('bottomDock');
+  if (!dock) return;
+  const vv = window.visualViewport;
+  const kb = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+  const typing = kb > 80 && dock.contains(document.activeElement);
+  dock.classList.toggle('kb', typing);
+  dock.style.bottom = typing ? kb + 'px' : '0px';
+  document.body.style.paddingBottom = (dock.offsetHeight + 12) + 'px';
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', fitBottomDock);
+  window.visualViewport.addEventListener('scroll', fitBottomDock);
+}
+document.addEventListener('focusin', () => setTimeout(fitBottomDock, 50));
+document.addEventListener('focusout', () => setTimeout(fitBottomDock, 50));
+window.addEventListener('resize', fitBottomDock);
 
 function renderTab() {
   const main = document.getElementById('mainContent');
   // A background sync can redraw the cart mid-typing: carry the supplier search over.
-  const openPick = main.querySelector('.sup-pick.open');
+  orderFiltersHtml = ''; cartFiltersHtml = ''; runwayFiltersHtml = '';
+  const openPick = document.querySelector('#mainContent .sup-pick.open, #tabToolbar .sup-pick.open');
   const typed = openPick && { id: openPick.querySelector('input[type=hidden]').dataset.setSupplier || openPick.querySelector('input[type=hidden]').id, text: openPick.querySelector('[data-sup-search]').value };
   document.getElementById('pageTitle').textContent = TABS.find((t) => t.key === state.tab).title;
-  document.getElementById('tabToolbar').innerHTML = renderTabToolbar();
   if (state.tab === 'quote' && state.items.length) syncQuoteLines();
   document.getElementById('headerRight').innerHTML = state.tab === 'today' ? renderHeaderDatePill() : state.tab === 'quote' && state.items.length ? renderQuoteCount() : '';
   if (state.tab === 'today') { main.innerHTML = renderOrdersTab(); filterOrderListRows(); }
@@ -2400,10 +2454,17 @@ function renderTab() {
   else if (state.tab === 'runway') { main.innerHTML = renderRunwayTab(); filterRunwayRows(); }
   else if (state.tab === 'quote') main.innerHTML = renderQuoteTab();
   else if (state.tab === 'suppliers') main.innerHTML = renderSuppliersTab();
+  document.getElementById('tabToolbar').innerHTML = renderTabToolbar();
+  const bar = document.getElementById('bottomBar');
+  const keepFocus = document.activeElement && bar.contains(document.activeElement) && document.activeElement.id;
+  const caret = keepFocus && document.activeElement.selectionStart;
+  bar.innerHTML = renderTabSearch();
+  if (keepFocus) { const el = document.getElementById(keepFocus); if (el) { el.focus({ preventScroll: true }); try { el.setSelectionRange(caret, caret); } catch (e) {} } }
   renderNav(); // badge count may have changed
+  fitBottomDock();
   wireTabEvents();
   if (typed && typed.id) {
-    const hid = [...main.querySelectorAll('.sup-pick input[type=hidden]')].find((h) => (h.dataset.setSupplier || h.id) === typed.id);
+    const hid = [...document.querySelectorAll('#mainContent .sup-pick input[type=hidden], #tabToolbar .sup-pick input[type=hidden]')].find((h) => (h.dataset.setSupplier || h.id) === typed.id);
     const box = hid && hid.closest('.sup-pick').querySelector('[data-sup-search]');
     if (box) { const y = supPickerScroll; box.focus({ preventScroll: true }); openSupplierPicker(box.closest('.sup-pick')); supPickerScroll = y; box.value = typed.text; fillSupplierList(box.closest('.sup-pick')); }
   }
@@ -2544,26 +2605,22 @@ function renderOrdersTab() {
       <section class="section">
         <div class="section-label" style="margin-bottom:8px;">Order list</div>
 
-        <p class="text-xs faint mb2">${orderingForToday ? 'Numbers = incoming today, incoming after today' : `Numbers = total incoming so far, incoming on ${formatDateLabel(state.orderDate)}, incoming after`}</p>
+        <p class="text-xs faint mb2" ${orderingForToday ? 'hidden' : ''}>${orderingForToday ? 'Numbers = incoming today, incoming after today' : `Numbers = total incoming so far, incoming on ${formatDateLabel(state.orderDate)}, incoming after`}</p>
 
-        <div class="row wrap gap2 mb2" style="align-items:flex-start;">
+${(orderFiltersHtml = `        
           ${activeFilterFields.length > 1 ? `
-            <select id="filterFieldSelect" style="width:auto;font-size:13px;padding:6px 8px;">
-              ${activeFilterFields.map((f) => `<option value="${f.key}" ${f.key === (activeFilterDef && activeFilterDef.key) ? 'selected' : ''}>Filter by: ${f.label}</option>`).join('')}
+            <select id="filterFieldSelect" aria-label="Filter by">
+              ${activeFilterFields.map((f) => `<option value="${f.key}" ${f.key === (activeFilterDef && activeFilterDef.key) ? 'selected' : ''}>${f.label}</option>`).join('')}
             </select>` : ''}
           ${activeFilterDef && activeFilterDef.key === 'supplier' ? `<div class="sup-small">${supplierPickerHtml('id="filterValueSelect"', state.filterValue, 'All suppliers')}</div>` : activeFilterDef ? `
-            <select id="filterValueSelect" style="width:auto;font-size:13px;padding:6px 8px;">
+            <select id="filterValueSelect" class="${state.filterValue ? 'on' : ''}">
               <option value="">All ${activeFilterDef.label.toLowerCase()}s</option>
               ${activeFilterDef.getOptions(state.items, state.suppliers, state.warehouses).map((o) => `<option value="${escapeHtml(o.value)}" ${o.value === state.filterValue ? 'selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}
             </select>` : ''}
-          ${(state.filterValue || state.search || state.onlyOrderedForDate) ? `<button id="clearFiltersBtn" class="text-xs" style="font-weight:500;color:var(--amber-strong);">Clear filters</button>` : ''}
-        </div>
-
-        <label class="row" style="gap:8px;margin-bottom:12px;cursor:pointer;">
-          <input type="checkbox" id="onlyOrderedCheckbox" ${state.onlyOrderedForDate ? 'checked' : ''}>
-          <span class="text-xs muted">Only items already ordered for ${formatDateLabel(state.orderDate)}</span>
-        </label>
-
+          
+          <button data-toggle-only-ordered class="tb-toggle ${state.onlyOrderedForDate ? 'on' : ''}" aria-pressed="${state.onlyOrderedForDate}">${state.onlyOrderedForDate ? '✓ ' : ''}Ordered ${formatDateLabel(state.orderDate)}</button>
+          ${(state.filterValue || state.onlyOrderedForDate) ? `<button id="clearFiltersBtn" class="tb-clear">Clear</button>` : ''}
+`, '')}
         <div id="orderListRows" style="display:flex;flex-direction:column;gap:8px;">
           ${list.length === 0 ? `<p class="text-sm muted" style="text-align:center;padding:24px 0;">No items match your search.</p>` : rowsHtml}
         </div>
@@ -2682,7 +2739,7 @@ function updateAddAllButton() {
   btn.style.background = on ? 'var(--forest)' : 'var(--border)';
   btn.style.color = on ? '#fff' : 'var(--faint)';
   const label = document.getElementById('addAllLabel');
-  if (label) label.textContent = `Add all${on ? ` (${count})` : ''} to cart`;
+  if (label) label.textContent = `Add all${on ? ` (${count})` : ''}`;
   const svg = btn.querySelector('svg');
   if (svg) svg.setAttribute('stroke', on ? '#fff' : 'var(--faint)');
 }
@@ -2831,18 +2888,18 @@ function renderIncomingSection(incomingOrders, pastOrders = []) {
     <section class="section">
       <div class="section-label">Incoming — already ordered</div>
       <p class="text-xs faint mb2">These drop off automatically once their delivery day has passed, so they won't get double-ordered.</p>
-      <div class="row wrap gap2 mb2">
-        <select id="incomingFilterDateSelect" style="width:auto;font-size:13px;padding:6px 8px;">
-          <option value="">All upcoming dates</option>
+${(cartFiltersHtml = `      
+        <select id="incomingFilterDateSelect" aria-label="Incoming date" class="${state.incomingFilterDate ? 'on' : ''}">
+          <option value="">Incoming: all dates</option>
           ${availableDates.map((d) => `<option value="${d}" ${d === state.incomingFilterDate ? 'selected' : ''}>${formatDateLabel(d)}</option>`).join('')}
           ${pastDates.length ? `<optgroup label="Past dates (to revise)">${pastDates.map((d) => `<option value="${d}" ${d === pickedPast ? 'selected' : ''}>${formatDateLabel(d)}</option>`).join('')}</optgroup>` : ''}
         </select>
         ${state.incomingFilterDate && !pickedPast ? `
           <div class="segmented">
-            <button data-incoming-mode="only" class="${!state.incomingCumulative ? 'active' : ''}">Only that date</button>
-            <button data-incoming-mode="through" class="${state.incomingCumulative ? 'active' : ''}">Through that date</button>
+            <button data-incoming-mode="only" class="${!state.incomingCumulative ? 'active' : ''}">Only</button>
+            <button data-incoming-mode="through" class="${state.incomingCumulative ? 'active' : ''}">Up to</button>
           </div>` : ''}
-      </div>
+      `, '')}
       <p id="cartNoMatches" class="text-sm muted hidden" style="padding:14px 0;text-align:center;">No incoming orders match that search.</p>
       ${visibleDates.map((dateStr) => {
         const group = incomingOrders.filter((o) => (o.expectedDate || todayStr()) === dateStr);
@@ -3334,14 +3391,14 @@ function renderRunwayTab() {
 
   const filtersActive = state.runwayRisk !== 'all' || state.runwayMonth !== 'all';
 
-  const filterBar = `
-    <div class="row wrap gap2 mb2" style="align-items:center;">
-      <select id="runwayMonth" style="width:auto;padding:6px 10px;font-size:13px;">
+  runwayFiltersHtml = `
+      <select id="runwayMonth" aria-label="Month" class="${state.runwayMonth !== 'all' ? 'on' : ''}">
         <option value="all" ${state.runwayMonth === 'all' ? 'selected' : ''}>Any month</option>
         ${upcomingMonths(6).map((m) => `<option value="${m.key}" ${state.runwayMonth === m.key ? 'selected' : ''}>${m.label}</option>`).join('')}
       </select>
-      ${filtersActive ? `<button data-runway-clear-filters class="btn-sm" style="background:var(--tint);color:var(--muted);">Clear</button>` : ''}
-    </div>`;
+      ${filtersActive ? `<button data-runway-clear-filters class="tb-clear">Clear</button>` : ''}
+`;
+  const filterBar = '';
 
   const rows = rowsData.map(({ item, status }) => {
     const meta = RUNWAY_LEVEL_META[status.level];
@@ -5204,6 +5261,10 @@ function initEventListeners() {
   toolbar.addEventListener('click', onMainClick);
   toolbar.addEventListener('input', onMainInput);
   toolbar.addEventListener('change', onMainChange);
+  const bottomBar = document.getElementById('bottomBar');
+  bottomBar.addEventListener('click', onMainClick);
+  bottomBar.addEventListener('input', onMainInput);
+  bottomBar.addEventListener('change', onMainChange);
   const headerRight = document.getElementById('headerRight');
   headerRight.addEventListener('change', onMainChange);
   headerRight.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && state.tab === 'quote') handleQuoteMainClick(b); });
@@ -5228,6 +5289,7 @@ function onMainClick(e) {
 
   if (btn.dataset.addToCart) { addToCart(btn.dataset.addToCart, parseFloat(document.querySelector(`[data-draft-qty="${btn.dataset.addToCart}"]`).value) || 0); renderTab(); return; }
   if (btn.hasAttribute('data-add-all')) { addAllToCart(); renderTab(); return; }
+  if (btn.hasAttribute('data-toggle-only-ordered')) { state.onlyOrderedForDate = !state.onlyOrderedForDate; renderTab(); return; }
   if (btn.dataset.moveItem) { const [id, dir] = btn.dataset.moveItem.split(':'); moveItem(id, dir); return; }
   if (btn.dataset.editItem) { openItemModal('edit', state.items.find((i) => i.id === btn.dataset.editItem)); return; }
   if (btn.dataset.insertItem) { openItemModal('new', null, btn.dataset.insertItem); return; }
@@ -5895,7 +5957,6 @@ function renderQuoteToolbar() {
   const catOpts = (state.quoteCats || []).map((c) => `<option value="${c.id}" ${state.quoteCatFilter === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
   const catOn = !!state.quoteCatFilter;
   return `
-    <input type="search" id="quoteSearch" placeholder="Search name or code…" value="${escapeHtml(state.quoteSearch)}" style="flex-basis:100%;">
     <div class="q-chiprow">
     ${chip(state.quoteReorder, state.quoteReorder ? '✓ Done' : '⇅ Reorder', 'data-q-reorder')}
     ${chip(f === 'all', 'All', 'data-q-filter="all"')}
@@ -6796,7 +6857,7 @@ function handleQuoteModalClick(btn) {
    BOOTSTRAP
    ============================================================ */
 // Must match CACHE_NAME in sw.js (bumped together on every change).
-const APP_VERSION = 'v98';
+const APP_VERSION = 'v99';
 
 /* Offline helper (service worker) + automatic updates. It was dropped by
    accident in July; without it the phone reloads from GitHub, which can serve
