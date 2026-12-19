@@ -2442,17 +2442,31 @@ if (window.visualViewport) {
 // Orders: moving between quantity boxes with the keyboard's next/previous
 // arrows keeps the box you're typing in at the same spot on screen; the list
 // slides by one row instead of iOS jumping the page. A tap on a box is left alone.
-let qtyPrevTop = null, lastTouchAt = 0;
+let qtyPrevTop = null, lastTouchAt = 0, qtyFix = 0;
+// Position on the part of the screen you can see (above the keyboard).
+function visTop(el) { return el.getBoundingClientRect().top - (window.visualViewport ? window.visualViewport.offsetTop : 0); }
+function visHeight() { return window.visualViewport ? window.visualViewport.height : window.innerHeight; }
 document.addEventListener('touchstart', () => { lastTouchAt = Date.now(); }, { passive: true, capture: true });
 document.addEventListener('focusout', (e) => {
-  qtyPrevTop = e.target.matches && e.target.matches('[data-draft-qty]') ? e.target.getBoundingClientRect().top : null;
+  qtyPrevTop = e.target.matches && e.target.matches('[data-draft-qty]') ? visTop(e.target) : null;
 }, true);
 document.addEventListener('focusin', (e) => {
   const t = e.target, prev = qtyPrevTop;
   qtyPrevTop = null;
   if (prev == null || !t.matches || !t.matches('[data-draft-qty]') || Date.now() - lastTouchAt < 600) return;
-  const d = t.getBoundingClientRect().top - prev;
-  if (Math.abs(d) > 2) window.scrollBy({ top: d, behavior: 'instant' });
+  // Same spot as the last box, but never lower than about one row above the keyboard.
+  const h = t.getBoundingClientRect().height;
+  const target = Math.max(70, Math.min(prev, visHeight() - h - 70));
+  const fix = ++qtyFix;
+  const apply = () => {
+    if (fix !== qtyFix || document.activeElement !== t) return;
+    const d = visTop(t) - target;
+    if (Math.abs(d) > 2) window.scrollBy(0, d);
+  };
+  apply();
+  requestAnimationFrame(apply);
+  setTimeout(apply, 120);
+  setTimeout(apply, 350); // after iOS finishes any scroll of its own
 }, true);
 document.addEventListener('focusin', () => setTimeout(fitBottomDock, 50));
 document.addEventListener('focusout', () => setTimeout(fitBottomDock, 50));
@@ -6876,7 +6890,7 @@ function handleQuoteModalClick(btn) {
    BOOTSTRAP
    ============================================================ */
 // Must match CACHE_NAME in sw.js (bumped together on every change).
-const APP_VERSION = 'v100';
+const APP_VERSION = 'v101';
 
 /* Offline helper (service worker) + automatic updates. It was dropped by
    accident in July; without it the phone reloads from GitHub, which can serve
